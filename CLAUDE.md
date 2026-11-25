@@ -99,6 +99,13 @@ destinations.
   credentials are rejected in every environment. **This is not SSRF protection:** it
   resolves no DNS. Phase 2 must check resolved addresses at delivery time, and needs an
   explicit opt-in to deliver to a local test receiver.
+- **Ingest responses:** unknown token 404; no secret or bad signature 401; signed but
+  no event ID or type 400; new and duplicate events both 200 (`duplicate: true`);
+  database failure 5xx. An event with no routes is still stored. A redelivery never
+  adds deliveries for routes created later. The insert relies on `read committed`.
+- **Provider event ID and type:** Stripe uses `id` and `type` in the body; GitHub uses
+  the `X-GitHub-Delivery` and `X-GitHub-Event` headers.
+- **Stored event headers:** all except `authorization`, `proxy-authorization`, `cookie`.
 - **Raw body** is stored as `bytea`, byte for byte. Never re-serialize it.
 - **Ingest tokens** are stored only as hashes. The full URL is shown once, at creation.
 - **Queue:** the BullMQ `jobId` is the delivery ID, so duplicate enqueues collapse.
