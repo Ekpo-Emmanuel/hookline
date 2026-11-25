@@ -251,6 +251,9 @@ Every item must be done before Hookline is reachable from the public internet.
 
 - [ ] **Retention for `delivery_attempts`.** The table grows without limit, and
   response snippets may contain sensitive data.
+- [ ] **Index builds block writes.** The migrations create indexes without
+  `CONCURRENTLY`, so building them on a large live table would block writes to it until
+  each build finishes. How long has not been measured.
 
 ## Commands
 
