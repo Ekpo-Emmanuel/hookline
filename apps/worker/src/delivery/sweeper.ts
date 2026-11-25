@@ -1,23 +1,27 @@
 /**
  * The backstop that rebuilds the queue from Postgres: after a lost enqueue, a wiped
- * Redis or a crashed worker. Any number of sweepers can run, because duplicate adds of
- * one attempt collapse.
+ * Redis, a crashed worker, or a destination that may be probed or has recovered. Any
+ * number of sweepers can run, because duplicate adds of one attempt collapse.
  */
 import type { Database } from '@hookline/db';
 import type { DeliveryQueue } from '@hookline/queue';
-import { findDueDeliveries } from './delivery-store.js';
+import { findOffers, type Offer } from './offers.js';
 
-const BATCH_SIZE = 500;
+/** The most deliveries one sweep enqueues, over all destinations. */
+const BATCH_SIZE = 1000;
 
-export async function sweepOnce(db: Database, queue: DeliveryQueue): Promise<number> {
-  const due = await findDueDeliveries(db, BATCH_SIZE);
+export async function enqueueOffers(queue: DeliveryQueue, offers: Offer[]): Promise<number> {
   let enqueued = 0;
-  for (const delivery of due) {
+  for (const { deliveryId, attemptCount } of offers) {
     // If Redis is not taking jobs, the rest would fail too. The next sweep retries.
-    if (!(await queue.enqueue(delivery))) break;
+    if (!(await queue.enqueue({ deliveryId, attemptCount }))) break;
     enqueued++;
   }
   return enqueued;
+}
+
+export async function sweepOnce(db: Database, queue: DeliveryQueue): Promise<number> {
+  return enqueueOffers(queue, await findOffers(db, { limit: BATCH_SIZE }));
 }
 
 /** Sweeps at once and then every `intervalMs`, never two sweeps at a time. */

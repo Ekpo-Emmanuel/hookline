@@ -7,10 +7,10 @@ import { createDelivery, makeDue, readAttempts, readDelivery } from '../testing/
 import {
   type AttemptResult,
   claimDelivery,
-  findDueDeliveries,
   finishFailure,
   finishSuccess,
 } from './delivery-store.js';
+import { findOffers } from './offers.js';
 
 let database: TestDatabase;
 let db: TestDatabase['db'];
@@ -36,7 +36,7 @@ const secondsUntil = (date: Date | null) => ((date?.getTime() ?? 0) - Date.now()
 const setCount = (id: string, attemptCount: number) =>
   db.update(deliveries).set({ attemptCount }).where(eq(deliveries.id, id));
 
-const dueIds = async () => (await findDueDeliveries(db, 1000)).map((row) => row.deliveryId);
+const dueIds = async () => (await findOffers(db, { limit: 1000 })).map((row) => row.deliveryId);
 
 describe('claiming', () => {
   it('takes a lease, counts the attempt and records it', async () => {
@@ -109,7 +109,7 @@ describe('claiming', () => {
     expect(await claim(id, 11)).toMatchObject({ kind: 'claimed' });
     await makeDue(db, id);
 
-    expect(await claim(id, 12)).toEqual({ kind: 'exhausted' });
+    expect(await claim(id, 12)).toMatchObject({ kind: 'exhausted' });
 
     expect(await readDelivery(db, id)).toMatchObject({
       status: 'dead',
@@ -211,7 +211,7 @@ describe('finishing', () => {
     await finishFailure(db, id, 12, { outcome: 'aborted', durationMs: 1 }, 'release');
 
     expect((await readDelivery(db, id)).status).toBe('pending');
-    expect(await claim(id, 12)).toEqual({ kind: 'exhausted' });
+    expect(await claim(id, 12)).toMatchObject({ kind: 'exhausted' });
   });
 });
 
@@ -272,7 +272,7 @@ describe('the retry budget', () => {
     await setCount(id, 11);
     await claim(id, 11);
     await makeDue(db, id);
-    expect(await claim(id, 12)).toEqual({ kind: 'exhausted' });
+    expect(await claim(id, 12)).toMatchObject({ kind: 'exhausted' });
 
     await finishSuccess(db, id, 12, ok);
 
@@ -295,7 +295,7 @@ describe('a stale worker after a replay', () => {
     await setCount(id, 11);
     await claim(id, 11);
     await makeDue(db, id);
-    expect(await claim(id, 12)).toEqual({ kind: 'exhausted' });
+    expect(await claim(id, 12)).toMatchObject({ kind: 'exhausted' });
     await db
       .update(deliveries)
       .set({

@@ -18,7 +18,7 @@ import {
   destinations,
   events,
 } from '@hookline/db';
-import { and, asc, count, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, count, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { DESTINATION_LIMIT, evidenceOf, EXPIRY_MS } from './breaker-policy.js';
 import {
   admission,
@@ -55,7 +55,7 @@ export interface ClaimedDelivery {
 export type Claim =
   | { kind: 'claimed'; delivery: ClaimedDelivery }
   /** The last allowed attempt never reported back, so the delivery is now dead. */
-  | { kind: 'exhausted' }
+  | { kind: 'exhausted'; destinationId: string }
   /**
    * Not now: stale, not yet due, leased, finished or unknown, or the destination is
    * paused, its circuit is open, or it is at its limit. No attempt is used.
@@ -161,7 +161,7 @@ export function claimDelivery(
           .update(deliveries)
           .set({ ...markedDead('attempts_exhausted'), attemptBudgetBase: budgetBase })
           .where(eq(deliveries.id, deliveryId));
-        return { kind: 'exhausted' };
+        return { kind: 'exhausted', destinationId: row.destinationId };
       }
 
       const attemptNumber = row.attemptCount + 1;
@@ -363,20 +363,4 @@ export function finishFailure(
 
     return deadReason ? { kind: 'dead' } : { kind: 'retry', attemptCount: attemptNumber, delayMs };
   });
-}
-
-/** Pending deliveries that are due and not leased, oldest first. */
-export function findDueDeliveries(db: Database, limit: number) {
-  return db
-    .select({ deliveryId: deliveries.id, attemptCount: deliveries.attemptCount })
-    .from(deliveries)
-    .where(
-      and(
-        eq(deliveries.status, 'pending'),
-        lte(deliveries.nextAttemptAt, sql`now()`),
-        or(isNull(deliveries.lockedUntil), lte(deliveries.lockedUntil, sql`now()`)),
-      ),
-    )
-    .orderBy(asc(deliveries.nextAttemptAt))
-    .limit(limit);
 }

@@ -3,6 +3,7 @@ import type { DeliveryJob, DeliveryQueue } from '@hookline/queue';
 import { decryptSecret } from '@hookline/shared/secrets';
 import { HOOKLINE_HEADERS, signHooklineRequest } from '@hookline/shared/signatures';
 import type { Config } from '../config.js';
+import { DESTINATION_LIMIT } from './breaker-policy.js';
 import {
   type AttemptResult,
   claimDelivery,
@@ -17,7 +18,9 @@ import {
   RETRY_AFTER_STATUSES,
   retryDelayMs,
 } from './retry-policy.js';
+import { findOffers } from './offers.js';
 import { safePost } from './safe-post.js';
+import { enqueueOffers } from './sweeper.js';
 
 /** Added to a retry's delay, so that the job does not arrive before it is due. */
 const ENQUEUE_MARGIN_MS = 500;
@@ -41,14 +44,36 @@ export interface DeliveryContext {
 }
 
 export async function processDelivery(context: DeliveryContext, job: DeliveryJob): Promise<void> {
+  const destinationId = await attemptDelivery(context, job);
+  if (destinationId !== undefined) await followUp(context, destinationId);
+}
+
+/**
+ * Enqueues what the destination now has room for. Without this, a backlog behind the
+ * per-destination limit would move only once per sweep. It fills every free slot, so a
+ * slot lost to a collapsed or failed add is taken up again by the next attempt.
+ */
+async function followUp(context: DeliveryContext, destinationId: string): Promise<void> {
+  // A worker that is stopping leaves the rest to the ones that stay.
+  if (context.shutdown.aborted) return;
+  const offers = await findOffers(context.db, { limit: DESTINATION_LIMIT, destinationId });
+  await enqueueOffers(context.queue, offers);
+}
+
+/** Returns the destination if an attempt ended or a slot may have opened. */
+async function attemptDelivery(
+  context: DeliveryContext,
+  job: DeliveryJob,
+): Promise<string | undefined> {
   const { db, queue, config } = context;
   const claim = await claimDelivery(db, job.deliveryId, job.attemptCount, {
     leaseMs: config.leaseMs,
     maxAttempts: MAX_ATTEMPTS,
   });
-  if (claim.kind !== 'claimed') {
-    if (claim.kind === 'exhausted') context.log(`Delivery ${job.deliveryId} is dead`);
-    return;
+  if (claim.kind === 'skipped') return undefined;
+  if (claim.kind === 'exhausted') {
+    context.log(`Delivery ${job.deliveryId} is dead`);
+    return claim.destinationId;
   }
 
   const { deliveryId, attemptNumber } = claim.delivery;
@@ -56,7 +81,7 @@ export async function processDelivery(context: DeliveryContext, job: DeliveryJob
 
   if (result.outcome === 'success') {
     await finishSuccess(db, deliveryId, attemptNumber, result);
-    return;
+    return claim.delivery.destination.id;
   }
 
   const response =
@@ -88,6 +113,7 @@ export async function processDelivery(context: DeliveryContext, job: DeliveryJob
       effect.delayMs + ENQUEUE_MARGIN_MS,
     );
   }
+  return claim.delivery.destination.id;
 }
 
 async function send(

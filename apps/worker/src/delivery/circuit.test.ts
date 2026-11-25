@@ -10,6 +10,7 @@ import {
   finishFailure,
   finishSuccess,
 } from './delivery-store.js';
+import { findOffers } from './offers.js';
 
 let database: TestDatabase;
 let db: TestDatabase['db'];
@@ -519,5 +520,66 @@ describe('the per-destination limit', () => {
       WHERE NOT EXISTS (SELECT 1 FROM destination_circuits c WHERE c.destination_id = d.id)`);
 
     expect(rows[0]?.missing).toBe(0);
+  });
+});
+
+describe('offers to the queue', () => {
+  const offered = async (destinationId: string) =>
+    (await findOffers(db, { limit: 1000, destinationId })).map((offer) => offer.deliveryId);
+
+  it('are the oldest due deliveries, as many as there are free slots', async () => {
+    const { destinationId, ids } = await destinationWith(12);
+
+    expect(await offered(destinationId)).toEqual(ids.slice(0, 5));
+    for (const id of ids.slice(0, 2)) await claim(id);
+
+    expect(await offered(destinationId)).toHaveLength(3);
+    for (const id of ids.slice(2, 5)) await claim(id);
+    expect(await offered(destinationId)).toEqual([]);
+  });
+
+  it('are none while open, and one probe once the wait is over', async () => {
+    const target = await destinationWith(4);
+    await fail(target.ids[0], 5);
+    expect(await offered(target.destinationId)).toEqual([]);
+
+    await endCooldown(target.destinationId);
+    expect(await offered(target.destinationId)).toHaveLength(1);
+
+    const [probe] = await offered(target.destinationId);
+    await claim(probe ?? '');
+    expect(await offered(target.destinationId)).toEqual([]);
+    await db
+      .update(destinationCircuits)
+      .set({ probeExpiresAt: sql`now() - interval '1 second'` })
+      .where(eq(destinationCircuits.destinationId, target.destinationId));
+    expect(await offered(target.destinationId)).toHaveLength(1);
+  });
+
+  it('are none while paused', async () => {
+    const { destinationId } = await destinationWith(3);
+    await db
+      .update(destinationCircuits)
+      .set({ pausedAt: new Date() })
+      .where(eq(destinationCircuits.destinationId, destinationId));
+
+    expect(await offered(destinationId)).toEqual([]);
+  });
+
+  it('give every destination its share, however large another backlog is', async () => {
+    const big = await destinationWith(40);
+    const small = await destinationWith(2);
+    await db
+      .update(deliveries)
+      .set({ nextAttemptAt: sql`now() - interval '1 day'` })
+      .where(eq(deliveries.destinationId, big.destinationId));
+
+    const all = (await findOffers(db, { limit: 1000 })).map((offer) => offer.deliveryId);
+
+    expect(all.filter((id) => big.ids.includes(id))).toHaveLength(5);
+    expect(all).toEqual(expect.arrayContaining(small.ids));
+    // The overall cap keeps the oldest.
+    const capped = await findOffers(db, { limit: 3 });
+    expect(capped.every((offer) => big.ids.includes(offer.deliveryId))).toBe(true);
   });
 });
