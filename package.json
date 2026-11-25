@@ -7,6 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
