@@ -12,6 +12,10 @@
       "types": "./dist/secrets.d.ts",
       "default": "./dist/secrets.js"
     },
+    "./destinations": {
+      "types": "./dist/destinations/destination-url.d.ts",
+      "default": "./dist/destinations/destination-url.js"
+    },
     "./signatures": {
       "types": "./dist/signatures/index.d.ts",
       "default": "./dist/signatures/index.js"

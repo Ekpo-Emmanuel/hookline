@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { type Database, DEFAULT_WORKSPACE_ID, destinations } from '@hookline/db';
+import { checkDestinationUrl } from '@hookline/shared/destinations';
 import { encryptSecret } from '@hookline/shared/secrets';
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { asc, eq } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DATABASE } from '../database.module.js';
 import { newRowId, single } from '../row-id.js';
-import { destinationUrlProblem } from './destination-url.js';
 
 const view = (row: typeof destinations.$inferSelect) => ({
   id: row.id,
@@ -23,10 +23,8 @@ export class DestinationsService {
   ) {}
 
   async create(input: { name: string; url: string }) {
-    const problem = destinationUrlProblem(input.url, {
-      allowHttp: this.config.allowHttpDestinations,
-    });
-    if (problem) throw new BadRequestException([`url: ${problem}`]);
+    const checked = checkDestinationUrl(input.url, this.config.targetPolicy);
+    if (!checked.ok) throw new BadRequestException([`url: ${checked.problem}`]);
 
     const id = await newRowId(this.db);
     const signingSecret = `hlsec_${randomBytes(32).toString('base64url')}`;
@@ -37,7 +35,7 @@ export class DestinationsService {
         workspaceId: DEFAULT_WORKSPACE_ID,
         name: input.name,
         // Stored in the normalized form that was validated.
-        url: new URL(input.url).href,
+        url: checked.url.href,
         signingSecretEncrypted: encryptSecret(signingSecret, this.config.secretEncryptionKey, {
           table: 'destinations',
           column: 'signing_secret_encrypted',

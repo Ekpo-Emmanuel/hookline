@@ -15,7 +15,7 @@ describe('loadConfig', () => {
       publicBaseUrl: 'https://hooks.example.com',
       ingestMaxBodyBytes: 5 * 1024 * 1024,
       port: 3000,
-      allowHttpDestinations: false,
+      targetPolicy: { allowHttp: false },
     });
   });
 
@@ -26,7 +26,7 @@ describe('loadConfig', () => {
     ['Development', false],
     [undefined, false],
   ])('with NODE_ENV=%s allows http destinations: %s', (nodeEnv, expected) => {
-    expect(loadConfig({ ...valid, NODE_ENV: nodeEnv }).allowHttpDestinations).toBe(expected);
+    expect(loadConfig({ ...valid, NODE_ENV: nodeEnv }).targetPolicy.allowHttp).toBe(expected);
   });
 
   it.each(['DATABASE_URL', 'ADMIN_API_KEY', 'SECRET_ENCRYPTION_KEY', 'PUBLIC_BASE_URL'] as const)(
@@ -45,6 +45,14 @@ describe('loadConfig', () => {
     ['PUBLIC_BASE_URL', 'ftp://example.com'],
   ])('rejects a bad %s', (name, value) => {
     expect(() => loadConfig({ ...valid, [name]: value })).toThrow(name);
+  });
+
+  it('refuses local delivery targets outside development and test', () => {
+    const env = { ...valid, DELIVERY_ALLOWED_PRIVATE_TARGETS: '127.0.0.1:4000' };
+
+    expect(() => loadConfig({ ...env, NODE_ENV: 'production' })).toThrow('development or test');
+    expect(() => loadConfig(env)).toThrow('development or test');
+    expect(() => loadConfig({ ...env, NODE_ENV: 'test' })).not.toThrow();
   });
 
   it('does not put secret values in the error', () => {

@@ -94,11 +94,18 @@ destinations.
   ciphertext or token hashes. A destination's generated secret is returned once.
 - **Ingest tokens** are 32 random bytes, stored as SHA-256. Ingest URLs are built from
   `PUBLIC_BASE_URL`, never from the `Host` header. No token recovery or rotation yet.
-- **Destination URL check at creation:** `https` only, unless `NODE_ENV` is exactly
-  `development`. Private and reserved IP literals, local hostnames and embedded
-  credentials are rejected in every environment. **This is not SSRF protection:** it
-  resolves no DNS. Phase 2 must check resolved addresses at delivery time, and needs an
-  explicit opt-in to deliver to a local test receiver.
+- **Destination URL rules** (`@hookline/shared/destinations`, used at creation and at
+  delivery): `https` only unless `NODE_ENV` is exactly `development`; private and
+  reserved IP literals, local hostnames and embedded credentials are rejected. **The
+  URL check alone is not SSRF protection:** it resolves no DNS.
+- **Delivery-loop protection:** a destination whose hostname equals that of
+  `PUBLIC_BASE_URL` is rejected, whatever the port. Other names or addresses of
+  Hookline's host are not detected.
+- **Local test receivers:** `DELIVERY_ALLOWED_PRIVATE_TARGETS` lists exact loopback
+  `ip:port` pairs. The API and worker refuse to start if it is set unless `NODE_ENV` is
+  `development` or `test`. A listed target must be written in the URL as that IP
+  literal, may use http, and may share Hookline's hostname only on a different port.
+  Addresses that come from DNS never get this exception.
 - **Ingest responses:** unknown token 404; no secret or bad signature 401; signed but
   no event ID or type 400; new and duplicate events both 200 (`duplicate: true`);
   database failure 5xx. An event with no routes is still stored. A redelivery never
@@ -118,6 +125,8 @@ destinations.
 
 ## Known limits
 
+- **No per-destination concurrency limit.** One slow destination can occupy all of the
+  worker's 20 job slots. To be handled in Phase 3 with the circuit breaker.
 - **Cross-workspace deliveries:** `routes` cannot link rows of different workspaces,
   and ingest creates deliveries only from routes. Nothing in `deliveries` itself stops a
   manual insert that pairs an event and a destination from different workspaces.
