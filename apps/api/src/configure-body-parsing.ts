@@ -1,0 +1,38 @@
+import type { INestApplication } from '@nestjs/common';
+import { type ErrorRequestHandler, json, raw } from 'express';
+import type { Config } from './config.js';
+
+const INGEST_PATH = '/i';
+const MANAGEMENT_PATHS = ['/sources', '/destinations', '/routes'];
+
+export function configureBodyParsing(app: INestApplication, config: Config): void {
+  app.use(
+    INGEST_PATH,
+    raw({
+      // Every content type: signatures cover the bytes, whatever they claim to be.
+      type: () => true,
+      limit: config.ingestMaxBodyBytes,
+      // Compressed bodies get 415, so the stored bytes are the bytes received.
+      inflate: false,
+    }),
+  );
+  app.use(MANAGEMENT_PATHS, json({ limit: '100kb' }));
+  app.use(parserErrorHandler);
+}
+
+/** Without this, Express answers parser errors with an HTML page. */
+const parserErrorHandler: ErrorRequestHandler = (error, _request, response, next) => {
+  const status = statusOf(error);
+  if (status === undefined) {
+    next(error);
+    return;
+  }
+  const message = status === 413 ? 'Request body too large' : 'Invalid request body';
+  response.status(status).json({ statusCode: status, message });
+};
+
+function statusOf(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null || !('status' in error)) return undefined;
+  const { status } = error;
+  return typeof status === 'number' && status >= 400 && status < 500 ? status : undefined;
+}

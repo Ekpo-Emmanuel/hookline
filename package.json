@@ -12,7 +12,8 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run",
+    "test": "tsc -b && vitest run",
+    "dev:api": "tsc -b && pnpm --filter @hookline/api start",
     "db:generate": "pnpm --filter @hookline/db run generate",
     "db:migrate": "pnpm --filter @hookline/db run migrate"
   },

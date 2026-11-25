@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_WORKSPACE_ID } from './default-workspace.js';
 import { runMigrations } from './run-migrations.js';
-import { deliveries, destinations, events, sources, workspaces } from './schema/index.js';
+import { deliveries, destinations, events, routes, sources, workspaces } from './schema/index.js';
 import { createTestDatabase } from './test-database.js';
 
 let testDatabase: Awaited<ReturnType<typeof createTestDatabase>>;
@@ -90,6 +90,78 @@ describe('sources and destinations', () => {
       .values({ ...sourceValues(), ingestTokenHash: source.ingestTokenHash });
 
     await expect(insert).rejects.toMatchObject(violates('sources_ingest_token_hash_unique'));
+  });
+});
+
+describe('routes', () => {
+  async function createPair(workspaceId: string) {
+    const source = one(
+      await db
+        .insert(sources)
+        .values({ ...sourceValues(), workspaceId })
+        .returning(),
+    );
+    const destination = one(
+      await db
+        .insert(destinations)
+        .values({
+          workspaceId,
+          name: 'destination',
+          url: 'https://example.com/hook',
+          signingSecretEncrypted: 'ciphertext',
+        })
+        .returning(),
+    );
+    return { workspaceId, sourceId: source.id, destinationId: destination.id };
+  }
+
+  async function createTwoWorkspaces() {
+    const other = one(await db.insert(workspaces).values({ name: 'Other' }).returning());
+    const mine = await createPair(DEFAULT_WORKSPACE_ID);
+    const theirs = await createPair(other.id);
+    // The seed test expects only the default workspace, so it runs before this one.
+    return { mine, theirs };
+  }
+
+  it('link a source and destination of the same workspace', async () => {
+    await db.insert(routes).values(await createPair(DEFAULT_WORKSPACE_ID));
+  });
+
+  it('cannot link to a destination in another workspace', async () => {
+    const { mine, theirs } = await createTwoWorkspaces();
+
+    await expect(
+      db.insert(routes).values({ ...mine, destinationId: theirs.destinationId }),
+    ).rejects.toMatchObject(violates('routes_destination_same_workspace_fk'));
+  });
+
+  it('cannot link from a source in another workspace', async () => {
+    const { mine, theirs } = await createTwoWorkspaces();
+
+    await expect(
+      db.insert(routes).values({ ...mine, sourceId: theirs.sourceId }),
+    ).rejects.toMatchObject(violates('routes_source_same_workspace_fk'));
+  });
+
+  it('stop a routed destination from moving to another workspace', async () => {
+    const { mine, theirs } = await createTwoWorkspaces();
+    await db.insert(routes).values(mine);
+
+    await expect(
+      db
+        .update(destinations)
+        .set({ workspaceId: theirs.workspaceId })
+        .where(eq(destinations.id, mine.destinationId)),
+    ).rejects.toMatchObject(violates('routes_destination_same_workspace_fk'));
+  });
+
+  it('are unique per source and destination', async () => {
+    const pair = await createPair(DEFAULT_WORKSPACE_ID);
+    await db.insert(routes).values(pair);
+
+    await expect(db.insert(routes).values(pair)).rejects.toMatchObject(
+      violates('routes_source_id_destination_id_unique'),
+    );
   });
 });
 

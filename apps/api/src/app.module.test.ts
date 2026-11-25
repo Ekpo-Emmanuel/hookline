@@ -1,8 +1,17 @@
-import 'reflect-metadata';
+import { randomBytes } from 'node:crypto';
 import { Injectable, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { describe, expect, it } from 'vitest';
 import { AppModule } from './app.module.js';
+import { loadConfig } from './config.js';
+
+const config = loadConfig({
+  // The pool connects lazily, so booting needs no database.
+  DATABASE_URL: 'postgres://localhost/unused',
+  ADMIN_API_KEY: randomBytes(32).toString('hex'),
+  SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+  PUBLIC_BASE_URL: 'http://localhost:3000',
+});
 
 @Injectable()
 class Dependency {}
@@ -12,7 +21,7 @@ class Consumer {
   constructor(readonly dependency: Dependency) {}
 }
 
-@Module({ imports: [AppModule], providers: [Dependency, Consumer] })
+@Module({ imports: [AppModule.register(config)], providers: [Dependency, Consumer] })
 class TestModule {}
 
 describe('AppModule', () => {
