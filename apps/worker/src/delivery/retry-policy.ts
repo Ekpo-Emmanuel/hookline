@@ -21,7 +21,7 @@ export function backoffDelayMs(failedAttempts: number, random: () => number = Ma
 }
 
 /** Statuses whose Retry-After header is honored. */
-const RETRY_AFTER_STATUSES = new Set([429, 503]);
+export const RETRY_AFTER_STATUSES: ReadonlySet<number> = new Set([429, 503]);
 
 /**
  * Milliseconds asked for by a Retry-After header: seconds or an HTTP date. Undefined

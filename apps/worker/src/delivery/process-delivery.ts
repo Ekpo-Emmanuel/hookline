@@ -10,7 +10,13 @@ import {
   finishFailure,
   finishSuccess,
 } from './delivery-store.js';
-import { isSuccessStatus, MAX_ATTEMPTS, retryDelayMs } from './retry-policy.js';
+import {
+  isSuccessStatus,
+  MAX_ATTEMPTS,
+  parseRetryAfterMs,
+  RETRY_AFTER_STATUSES,
+  retryDelayMs,
+} from './retry-policy.js';
 import { safePost } from './safe-post.js';
 
 /** Added to a retry's delay, so that the job does not arrive before it is due. */
@@ -65,6 +71,11 @@ export async function processDelivery(context: DeliveryContext, job: DeliveryJob
       : {
           delayMs: retryDelayMs(claim.delivery.cycleAttempt, response, { random: context.random }),
           maxAttempts: MAX_ATTEMPTS,
+          // Also lengthens the wait before the destination is probed.
+          retryAfterMs:
+            response && RETRY_AFTER_STATUSES.has(response.status)
+              ? parseRetryAfterMs(retryAfter, new Date())
+              : undefined,
         },
   );
 
