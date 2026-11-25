@@ -14,6 +14,7 @@
     "format:check": "prettier --check .",
     "test": "tsc -b && vitest run",
     "dev:api": "tsc -b && pnpm --filter @hookline/api start",
+    "dev:worker": "tsc -b && pnpm --filter @hookline/worker start",
     "db:generate": "pnpm --filter @hookline/db run generate",
     "db:migrate": "pnpm --filter @hookline/db run migrate"
   },

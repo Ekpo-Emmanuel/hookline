@@ -16,6 +16,7 @@ Docker Compose locally, AWS later. pnpm workspaces monorepo.
 | `apps/api`        | NestJS: ingestion and management API |
 | `apps/worker`     | NestJS: BullMQ delivery workers      |
 | `apps/web`        | Next.js dashboard (Phase 4)          |
+| `packages/queue`  | The BullMQ delivery queue            |
 | `packages/db`     | Drizzle schema, client, migrations   |
 | `packages/shared` | Types and signature helpers          |
 | `packages/sdk`    | SDK (Phase 6)                        |
@@ -145,13 +146,18 @@ destinations.
 - **Stored event headers:** all except `authorization`, `proxy-authorization`, `cookie`.
 - **Raw body** is stored as `bytea`, byte for byte. Never re-serialize it.
 - **Ingest tokens** are stored only as hashes. The full URL is shown once, at creation.
-- **Queue:** the BullMQ `jobId` is the delivery ID, so duplicate enqueues collapse.
-  BullMQ ignores an add while a job with that ID exists in any state, including
-  completed and failed. So jobs must use `removeOnComplete: true` and
-  `removeOnFail: true`, or retries and replay are silently dropped. An add made while
-  the job is still active is also ignored, so a worker cannot schedule the next attempt
-  under the same ID from inside the running job. Postgres decides what is due, not
-  BullMQ job state or BullMQ retries.
+- **Queue** (`packages/queue`, separate from `shared` so that the web app and SDK do not
+  get BullMQ): the `jobId` is `<deliveryId>_<attemptCount>`. BullMQ rejects `:` in
+  custom IDs. It ignores an add while a job with that ID exists in any state, so
+  duplicate enqueues collapse, jobs use `removeOnComplete` and `removeOnFail`, and a
+  running job can add only the **next** ID. BullMQ retries are off. Postgres decides
+  what is due.
+- **Enqueueing never blocks:** `queue.add` stays pending while Redis is unreachable, so
+  it is skipped unless the connection is ready, and abandoned after 250 ms.
+- **Scheduling:** after a failure commits, the worker adds the next ID with the
+  remaining delay plus 500 ms. The **sweeper** (in every worker, every 5 s, 500 oldest
+  due rows) covers lost adds, a wiped Redis and crashed workers.
+- **Worker:** 20 concurrent jobs and up to 20 database connections.
 
 ## Known limits
 
@@ -217,8 +223,9 @@ cp .env.example .env
 docker compose up -d --wait
 pnpm install
 pnpm db:migrate
-pnpm test            # builds first; needs Postgres; uses throwaway databases
+pnpm test            # builds first; needs Postgres and Redis; throwaway databases and keys
 pnpm dev:api         # needs the API variables in .env, see .env.example
+pnpm dev:worker      # also needs REDIS_URL
 pnpm typecheck       # also the build
 pnpm lint
 pnpm format:check
@@ -229,6 +236,7 @@ pnpm db:generate     # after a schema change
 
 - Strict TypeScript, ESM everywhere (`NodeNext`; relative imports end in `.js`).
 - TypeScript stays on 6.0 until `typescript-eslint` supports 7.
-- Tests use Vitest. Database tests run against real Postgres, not mocks.
+- Tests use Vitest. Database and queue tests run against real Postgres and Redis, not
+  mocks.
 - Never edit an applied migration. Add a new one.
 - Small, reviewable commits.
