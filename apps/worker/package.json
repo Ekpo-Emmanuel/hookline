@@ -3,6 +3,20 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./runtime": {
+      "types": "./dist/delivery/delivery-runtime.d.ts",
+      "default": "./dist/delivery/delivery-runtime.js"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/receiver.d.ts",
+      "default": "./dist/testing/receiver.js"
+    }
+  },
   "scripts": {
     "start": "node --env-file-if-exists=../../.env dist/main.js"
   },

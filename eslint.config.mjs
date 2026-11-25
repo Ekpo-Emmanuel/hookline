@@ -20,6 +20,11 @@ export default tseslint.config(
     rules: {
       // NestJS modules are empty classes that carry only a decorator.
       '@typescript-eslint/no-extraneous-class': ['error', { allowWithDecorator: true }],
+      // Names starting with _ mark values that are left out on purpose.
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { varsIgnorePattern: '^_', argsIgnorePattern: '^_', ignoreRestSiblings: true },
+      ],
     },
   },
   { languageOptions: { globals: globals.node } },

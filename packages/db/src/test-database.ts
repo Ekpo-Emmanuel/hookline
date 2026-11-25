@@ -13,7 +13,7 @@ export interface TestDatabase {
  * Creates a migrated throwaway database on the server in DATABASE_URL, so that
  * tests never touch development data. It fails, rather than skips, without Postgres.
  */
-export async function createTestDatabase(): Promise<TestDatabase> {
+export async function createTestDatabase({ migrate = true } = {}): Promise<TestDatabase> {
   const adminUrl = process.env['DATABASE_URL'];
   if (!adminUrl) {
     throw new Error('DATABASE_URL is not set. Copy .env.example to .env.');
@@ -43,7 +43,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   };
 
   try {
-    await runMigrations(db);
+    if (migrate) await runMigrations(db);
   } catch (error) {
     await drop();
     throw error;

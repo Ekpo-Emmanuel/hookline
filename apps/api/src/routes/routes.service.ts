@@ -1,4 +1,4 @@
-import { type Database, DEFAULT_WORKSPACE_ID, routes } from '@hookline/db';
+import { type Database, routes } from '@hookline/db';
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, eq } from 'drizzle-orm';
 import { DATABASE } from '../database.module.js';
@@ -15,11 +15,11 @@ const view = (row: typeof routes.$inferSelect) => ({
 export class RoutesService {
   constructor(@Inject(DATABASE) private readonly db: Database) {}
 
-  async create(input: { sourceId: string; destinationId: string }) {
+  async create(workspaceId: string, input: { sourceId: string; destinationId: string }) {
     try {
       const rows = await this.db
         .insert(routes)
-        .values({ ...input, workspaceId: DEFAULT_WORKSPACE_ID })
+        .values({ ...input, workspaceId })
         .returning();
       return view(single(rows));
     } catch (error) {
@@ -27,20 +27,20 @@ export class RoutesService {
     }
   }
 
-  async list() {
+  async list(workspaceId: string) {
     const rows = await this.db
       .select()
       .from(routes)
-      .where(eq(routes.workspaceId, DEFAULT_WORKSPACE_ID))
+      .where(eq(routes.workspaceId, workspaceId))
       .orderBy(asc(routes.id));
     return rows.map(view);
   }
 
   /** Stops fan-out to the destination. Existing deliveries are not touched. */
-  async remove(routeId: string): Promise<void> {
+  async remove(workspaceId: string, routeId: string): Promise<void> {
     const removed = await this.db
       .delete(routes)
-      .where(and(eq(routes.id, routeId), eq(routes.workspaceId, DEFAULT_WORKSPACE_ID)))
+      .where(and(eq(routes.id, routeId), eq(routes.workspaceId, workspaceId)))
       .returning({ id: routes.id });
     if (removed.length === 0) throw new NotFoundException('Route not found');
   }

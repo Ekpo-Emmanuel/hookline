@@ -288,9 +288,17 @@ describe('deliveries', () => {
   it('cannot have a negative attempt count', async () => {
     const target = await createDeliveryTarget();
 
+    // A negative count also puts the budget base out of range, and Postgres reports
+    // whichever constraint it checks first.
     await expect(
       db.insert(deliveries).values({ ...target, attemptCount: -1 }),
-    ).rejects.toMatchObject(violates('deliveries_attempt_count_not_negative'));
+    ).rejects.toMatchObject({
+      cause: {
+        constraint: expect.stringMatching(
+          /^deliveries_(attempt_count_not_negative|attempt_budget_base_in_range)$/,
+        ) as string,
+      },
+    });
   });
 });
 
@@ -350,5 +358,37 @@ describe('delivery attempts', () => {
     await expect(
       db.insert(deliveryAttempts).values({ deliveryId, attemptNumber: 0 }),
     ).rejects.toMatchObject(violates('delivery_attempts_attempt_number_positive'));
+  });
+});
+
+describe('dead and replayed deliveries', () => {
+  it.each([
+    [
+      'be dead without a time of death',
+      { status: 'dead' as const, nextAttemptAt: null },
+      'deliveries_dead_at_matches_status',
+    ],
+    [
+      'have a time of death while pending',
+      { deadAt: new Date(), deadReason: 'expired' as const },
+      'deliveries_dead_at_matches_status',
+    ],
+    [
+      'be dead without a reason',
+      { status: 'dead' as const, deadAt: new Date() },
+      'deliveries_dead_reason_matches_dead_at',
+    ],
+    [
+      'start a budget after its last attempt',
+      { attemptCount: 1, attemptBudgetBase: 2 },
+      'deliveries_attempt_budget_base_in_range',
+    ],
+    ['have a negative replay count', { replayCount: -1 }, 'deliveries_replay_count_not_negative'],
+  ])('cannot %s', async (_name, values, constraint) => {
+    const target = await createDeliveryTarget();
+
+    await expect(db.insert(deliveries).values({ ...target, ...values })).rejects.toMatchObject(
+      violates(constraint),
+    );
   });
 });

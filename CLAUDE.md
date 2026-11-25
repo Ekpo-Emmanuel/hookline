@@ -83,12 +83,42 @@ destinations.
   **never down**. The claim sets `locked_until` and `next_attempt_at` to now plus the
   lease (60 s; at least twice the timeout; never renewed). So the claim of a crashed
   worker expires, and the next claim marks its attempt `abandoned`.
-- **Fencing:** a failure applies only while `attempt_count` is the worker's own. A
+- **Fencing:** a failure applies only while `attempt_count` is the worker's own **and
+  its attempt row is still unfinished**. The count alone is not enough: replay keeps
+  it. A
   success applies even after the lease is lost, because the destination accepted it.
   If the 12th attempt never reports back, the next claim marks the delivery `dead`.
   Transactions lock the delivery row before attempt rows.
-- **For Phase 3:** replay must not reset `attempt_count`; it needs its own column that
-  grants a new attempt budget. A circuit breaker belongs in the claim step.
+- **Dead-letter queue:** deliveries with status `dead`, with `dead_at` and
+  `dead_reason` (`attempts_exhausted`; `expired` is reserved for 3b). The database
+  requires both exactly when the status is `dead`.
+- **Retry budget:** attempts in the current cycle are
+  `attempt_count - attempt_budget_base`. The budget and backoff use it;
+  `attempt_count` is never reset.
+- **Replay** (`dead` only) sets the budget base to the current count, bumps
+  `replay_count`, and enqueues `<deliveryId>_<attemptCount>` after the commit. It keeps
+  the delivery ID, so receivers skip IDs they have recorded. It uses the destination's
+  current URL and secret, with or without a route.
+  - One: `POST /deliveries/:id/replay`; 409 unless dead. The optional
+    `expectedAttemptCount` refuses a late retry of an old request.
+  - Bulk: `POST /deliveries/replay`; at least one filter condition; limit 100 by
+    default, 1000 at most; `FOR UPDATE SKIP LOCKED`, oldest death first; only rows dead
+    before `deadBefore` (never later than now), which the client sends back while
+    paging; `dryRun` counts.
+- **Event-level replay** is deferred to Phase 6.
+- **3b, not built yet:** circuit breaker, pause and resume, per-destination limit of 5,
+  per-destination sweeper, follow-up enqueue, and 72 h expiry. The breaker belongs in
+  the claim step.
+- **Read APIs:** `GET /events`, `/events/:id`, `/deliveries`, `/deliveries/:id`,
+  `/deliveries/stats` (creation window, default 24 h, at most 7 days; not a backlog
+  total). Event detail exposes headers and the raw body; lists do not.
+  - **Keyset pagination** on (time, id), newest first, 50 by default, 100 at most, no
+    totals. Cursors keep Postgres microseconds. Unknown query parameters are refused.
+  - **Scope:** the admin guard supplies `workspaceId`; every management read and write
+    takes it. Deliveries must match it through both the event's source and the
+    destination.
+- **Indexes are added only for a measured need** (a read over 50 ms on 600,000 rows).
+  Ask before copying source or event columns onto `deliveries`.
 - A pending delivery always has `next_attempt_at`. New deliveries use `now()`, so the
   sweeper recovers them if enqueueing fails after commit.
 - **The guarantee is at-least-once.** A worker can crash after the destination accepts
@@ -164,6 +194,9 @@ destinations.
 
 - **No per-destination concurrency limit.** One slow destination can occupy all of the
   worker's 20 job slots. To be handled in Phase 3 with the circuit breaker.
+- **Delivery stats are slow without a destination filter:** a few hundred
+  milliseconds on 600,000 rows, because they join every delivery in the window to its
+  event and source.
 - **Sweeper fairness:** each sweep takes the 500 oldest due deliveries, so a large
   backlog for one destination delays others.
 - **No real `SIGTERM` on Windows.** The signal test runs on Linux only.
@@ -184,8 +217,8 @@ destinations.
 | ----- | ----------------------------------------------------------- |
 | 0     | Setup (done)                                                |
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
-| 2     | Deliver: worker, backoff, sweeper (**current**)             |
-| 3     | Recover: dead-letter queue, replay, circuit breaker         |
+| 2     | Deliver: worker, backoff, sweeper (done)                    |
+| 3     | Recover: 3a replay, reads (**current**); 3b circuit breaker |
 | 4     | Dashboard                                                   |
 | 5     | Multi-tenancy                                               |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |

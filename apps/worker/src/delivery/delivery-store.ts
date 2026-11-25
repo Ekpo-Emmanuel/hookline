@@ -2,8 +2,10 @@
  * The state changes of a delivery. Postgres is the source of truth, and every time
  * comes from its clock.
  *
- * `attempt_count` counts attempts started. It only goes up, so it also fences out
- * stale workers: a failure is applied only while the count is still the worker's own.
+ * `attempt_count` counts attempts started and only goes up. A failure is applied only
+ * while the count is still the worker's own AND its attempt row is still unfinished.
+ * The count alone is not enough: a delivery that was marked dead and then replayed
+ * keeps its count, while the attempt that was still out has been marked abandoned.
  *
  * Every transaction locks the delivery row before it touches attempt rows, so that a
  * stale worker and a new claim cannot deadlock.
@@ -31,7 +33,10 @@ export interface AttemptResult {
 
 export interface ClaimedDelivery {
   deliveryId: string;
+  /** The delivery's attempt_count: identifies the attempt. */
   attemptNumber: number;
+  /** The position within the current retry budget, from 1. Drives backoff. */
+  cycleAttempt: number;
   destination: { id: string; url: string; signingSecretEncrypted: string };
   event: { eventType: string; rawBody: Buffer; headers: Record<string, string | string[]> };
 }
@@ -56,6 +61,17 @@ const isDue = (deliveryId: string, expectedCount: number) =>
     lte(deliveries.nextAttemptAt, sql`now()`),
     or(isNull(deliveries.lockedUntil), lte(deliveries.lockedUntil, sql`now()`)),
   );
+
+/** Attempts started in the current retry budget. */
+const cycleAttempts = sql<number>`${deliveries.attemptCount} - ${deliveries.attemptBudgetBase}`;
+
+const markedDead = {
+  status: 'dead' as const,
+  deadAt: sql`now()`,
+  deadReason: 'attempts_exhausted' as const,
+  nextAttemptAt: null,
+  lockedUntil: null,
+};
 
 /** Closes attempts that a worker started and never finished. */
 async function abandonUnfinished(tx: Transaction, deliveryId: string): Promise<void> {
@@ -89,14 +105,14 @@ export function claimDelivery(
           // So that the sweeper's due query skips leased deliveries.
           nextAttemptAt: fromNow(leaseMs),
         })
-        .where(and(isDue(deliveryId, expectedCount), lt(deliveries.attemptCount, maxAttempts)))
+        .where(and(isDue(deliveryId, expectedCount), lt(cycleAttempts, maxAttempts)))
         .returning();
 
       if (!claimed) {
         const exhausted = await tx
           .update(deliveries)
-          .set({ status: 'dead', nextAttemptAt: null, lockedUntil: null })
-          .where(and(isDue(deliveryId, expectedCount), gte(deliveries.attemptCount, maxAttempts)))
+          .set(markedDead)
+          .where(and(isDue(deliveryId, expectedCount), gte(cycleAttempts, maxAttempts)))
           .returning({ id: deliveries.id });
         if (exhausted.length === 0) return { kind: 'skipped' };
         await abandonUnfinished(tx, deliveryId);
@@ -127,7 +143,12 @@ export function claimDelivery(
 
       return {
         kind: 'claimed',
-        delivery: { deliveryId, attemptNumber: claimed.attemptCount, ...details },
+        delivery: {
+          deliveryId,
+          attemptNumber: claimed.attemptCount,
+          cycleAttempt: claimed.attemptCount - claimed.attemptBudgetBase,
+          ...details,
+        },
       };
     },
     // The second of two concurrent claims relies on this level.
@@ -137,7 +158,7 @@ export function claimDelivery(
 
 const lockDelivery = (tx: Transaction, deliveryId: string) =>
   tx
-    .select({ id: deliveries.id })
+    .select({ id: deliveries.id, attemptBudgetBase: deliveries.attemptBudgetBase })
     .from(deliveries)
     .where(eq(deliveries.id, deliveryId))
     .for('update');
@@ -175,6 +196,9 @@ export function finishSuccess(
       .set({
         status: 'delivered',
         deliveredAt: sql`now()`,
+        // A late success can arrive after the delivery was marked dead.
+        deadAt: null,
+        deadReason: null,
         nextAttemptAt: null,
         lockedUntil: null,
       })
@@ -211,17 +235,24 @@ export function finishFailure(
   next: { delayMs: number; maxAttempts: number } | 'release',
 ): Promise<FailureEffect> {
   return db.transaction(async (tx): Promise<FailureEffect> => {
-    await lockDelivery(tx, deliveryId);
+    const [locked] = await lockDelivery(tx, deliveryId);
+    if (!locked) return { kind: 'stale' };
 
-    const dead = next !== 'release' && attemptNumber >= next.maxAttempts;
+    const dead = next !== 'release' && attemptNumber - locked.attemptBudgetBase >= next.maxAttempts;
     const delayMs = next === 'release' ? 0 : next.delayMs;
+    // The fence, part one: only an attempt that is still unfinished may report.
+    const reported = await tx
+      .update(deliveryAttempts)
+      .set(attemptValues(result))
+      .where(and(thisAttempt(deliveryId, attemptNumber), isNull(deliveryAttempts.outcome)))
+      .returning({ id: deliveryAttempts.id });
+    if (reported.length === 0) return { kind: 'stale' };
+
+    // Part two: nothing newer has happened to the delivery. The attempt row above is
+    // kept either way, as the record of what happened.
     const applied = await tx
       .update(deliveries)
-      .set(
-        dead
-          ? { status: 'dead', nextAttemptAt: null, lockedUntil: null }
-          : { nextAttemptAt: fromNow(delayMs), lockedUntil: null },
-      )
+      .set(dead ? markedDead : { nextAttemptAt: fromNow(delayMs), lockedUntil: null })
       .where(
         and(
           eq(deliveries.id, deliveryId),
@@ -230,11 +261,6 @@ export function finishFailure(
         ),
       )
       .returning({ id: deliveries.id });
-
-    await tx
-      .update(deliveryAttempts)
-      .set(attemptValues(result))
-      .where(and(thisAttempt(deliveryId, attemptNumber), isNull(deliveryAttempts.outcome)));
 
     if (applied.length === 0) return { kind: 'stale' };
     return dead ? { kind: 'dead' } : { kind: 'retry', attemptCount: attemptNumber, delayMs };

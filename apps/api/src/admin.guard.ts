@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { DEFAULT_WORKSPACE_ID } from '@hookline/db';
 import {
   type CanActivate,
   type ExecutionContext,
@@ -6,8 +7,8 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import type { Request } from 'express';
 import { CONFIG, type Config } from './config.js';
+import type { ManagementRequest } from './workspace.js';
 
 const SCHEME = 'Bearer ';
 
@@ -17,13 +18,16 @@ export class AdminGuard implements CanActivate {
   constructor(@Inject(CONFIG) private readonly config: Config) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const header = context.switchToHttp().getRequest<Request>().headers.authorization;
+    const request = context.switchToHttp().getRequest<ManagementRequest>();
+    const header = request.headers.authorization;
     if (
       !header?.startsWith(SCHEME) ||
       !isSameKey(header.slice(SCHEME.length), this.config.adminApiKey)
     ) {
       throw new UnauthorizedException();
     }
+    // The one admin key acts in the default workspace.
+    request.workspaceId = DEFAULT_WORKSPACE_ID;
     return true;
   }
 }

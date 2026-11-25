@@ -1,4 +1,4 @@
-import { type Database, DEFAULT_WORKSPACE_ID, sources } from '@hookline/db';
+import { type Database, sources } from '@hookline/db';
 import { encryptSecret } from '@hookline/shared/secrets';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, eq } from 'drizzle-orm';
@@ -25,18 +25,21 @@ export class SourcesService {
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
-  async create(input: {
-    name: string;
-    provider: SourceRow['provider'];
-    signingSecret?: string | undefined;
-  }) {
+  async create(
+    workspaceId: string,
+    input: {
+      name: string;
+      provider: SourceRow['provider'];
+      signingSecret?: string | undefined;
+    },
+  ) {
     const id = await newRowId(this.db);
     const token = newIngestToken();
     const rows = await this.db
       .insert(sources)
       .values({
         id,
-        workspaceId: DEFAULT_WORKSPACE_ID,
+        workspaceId,
         name: input.name,
         provider: input.provider,
         ingestTokenHash: hashIngestToken(token),
@@ -49,20 +52,24 @@ export class SourcesService {
     return { ...view(single(rows)), ingestUrl: `${this.config.publicBaseUrl}/i/${token}` };
   }
 
-  async list() {
+  async list(workspaceId: string) {
     const rows = await this.db
       .select()
       .from(sources)
-      .where(eq(sources.workspaceId, DEFAULT_WORKSPACE_ID))
+      .where(eq(sources.workspaceId, workspaceId))
       .orderBy(asc(sources.id));
     return rows.map(view);
   }
 
-  async setSigningSecret(sourceId: string, signingSecret: string): Promise<void> {
+  async setSigningSecret(
+    workspaceId: string,
+    sourceId: string,
+    signingSecret: string,
+  ): Promise<void> {
     const [source] = await this.db
       .select({ id: sources.id })
       .from(sources)
-      .where(and(eq(sources.id, sourceId), eq(sources.workspaceId, DEFAULT_WORKSPACE_ID)));
+      .where(and(eq(sources.id, sourceId), eq(sources.workspaceId, workspaceId)));
     if (!source) throw new NotFoundException('Source not found');
 
     // Encrypt for the ID as stored. The one in the request may differ in letter case.

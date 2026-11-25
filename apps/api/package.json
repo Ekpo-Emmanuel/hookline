@@ -20,6 +20,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@hookline/worker": "workspace:*",
     "@types/express": "^5.0.6",
     "bullmq": "~6.7.8",
     "ioredis": "^5.11.1"

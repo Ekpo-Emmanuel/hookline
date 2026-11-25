@@ -1,0 +1,85 @@
+/** Rows with exact, chosen values, for tests of the read and replay APIs. */
+import { randomUUID } from 'node:crypto';
+import { type Database, DEFAULT_WORKSPACE_ID } from '@hookline/db';
+import { sql } from 'drizzle-orm';
+
+async function insertReturningId(db: Database, statement: ReturnType<typeof sql>): Promise<string> {
+  const { rows } = await db.execute<{ id: string }>(statement);
+  const [row] = rows;
+  if (!row) throw new Error('Expected a row');
+  return row.id;
+}
+
+export const createWorkspace = (db: Database) =>
+  insertReturningId(db, sql`INSERT INTO workspaces (name) VALUES ('other') RETURNING id`);
+
+export const createSource = (db: Database, workspaceId = DEFAULT_WORKSPACE_ID) =>
+  insertReturningId(
+    db,
+    sql`INSERT INTO sources (workspace_id, name, provider, ingest_token_hash)
+        VALUES (${workspaceId}, 's', 'stripe', ${randomUUID()}) RETURNING id`,
+  );
+
+export const createDestination = (db: Database, workspaceId = DEFAULT_WORKSPACE_ID) =>
+  insertReturningId(
+    db,
+    sql`INSERT INTO destinations (workspace_id, name, url, signing_secret_encrypted)
+        VALUES (${workspaceId}, 'd', 'https://example.com/hook', 'not-used') RETURNING id`,
+  );
+
+export interface SeedDelivery {
+  sourceId: string;
+  destinationId: string;
+  eventType?: string;
+  status?: 'pending' | 'delivered' | 'dead';
+  /** A Postgres timestamp, which may carry microseconds. */
+  createdAt?: string;
+  deadAt?: string;
+  attemptCount?: number;
+  eventId?: string;
+}
+
+export const createEvent = (
+  db: Database,
+  {
+    sourceId,
+    eventType = 'invoice.paid',
+    receivedAt = new Date().toISOString(),
+  }: { sourceId: string; eventType?: string; receivedAt?: string },
+) =>
+  insertReturningId(
+    db,
+    sql`INSERT INTO events (source_id, provider_event_id, event_type, raw_body, headers, received_at)
+        VALUES (${sourceId}, ${randomUUID()}, ${eventType}, '\\x7b00ff7d'::bytea,
+                '{"x-test":"yes"}', ${receivedAt}) RETURNING id`,
+  );
+
+export async function createDelivery(db: Database, options: SeedDelivery) {
+  const {
+    sourceId,
+    destinationId,
+    eventType,
+    status = 'pending',
+    createdAt = new Date().toISOString(),
+    attemptCount = 0,
+  } = options;
+  const eventId =
+    options.eventId ??
+    (await createEvent(db, {
+      sourceId,
+      ...(eventType === undefined ? {} : { eventType }),
+      receivedAt: createdAt,
+    }));
+  const deadAt = status === 'dead' ? (options.deadAt ?? createdAt) : null;
+
+  return insertReturningId(
+    db,
+    sql`INSERT INTO deliveries (event_id, destination_id, status, attempt_count, created_at,
+                                next_attempt_at, delivered_at, dead_at, dead_reason)
+        VALUES (${eventId}, ${destinationId}, ${status}, ${attemptCount}, ${createdAt},
+                ${status === 'pending' ? createdAt : null},
+                ${status === 'delivered' ? createdAt : null},
+                ${deadAt}, ${deadAt === null ? null : 'attempts_exhausted'})
+        RETURNING id`,
+  );
+}

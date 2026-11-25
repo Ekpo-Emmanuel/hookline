@@ -1,14 +1,33 @@
 import { Module } from '@nestjs/common';
 import { AdminGuard } from './admin.guard.js';
+import { DeliveriesController } from './deliveries/deliveries.controller.js';
+import { DeliveriesService } from './deliveries/deliveries.service.js';
+import { ReplayService } from './deliveries/replay.service.js';
 import { DestinationsController } from './destinations/destinations.controller.js';
 import { DestinationsService } from './destinations/destinations.service.js';
+import { EventsController } from './events/events.controller.js';
+import { EventsService } from './events/events.service.js';
 import { RoutesController } from './routes/routes.controller.js';
 import { RoutesService } from './routes/routes.service.js';
 import { SourcesController } from './sources/sources.controller.js';
 import { SourcesService } from './sources/sources.service.js';
 
 @Module({
-  controllers: [SourcesController, DestinationsController, RoutesController],
-  providers: [AdminGuard, SourcesService, DestinationsService, RoutesService],
+  controllers: [
+    SourcesController,
+    DestinationsController,
+    RoutesController,
+    EventsController,
+    DeliveriesController,
+  ],
+  providers: [
+    AdminGuard,
+    SourcesService,
+    DestinationsService,
+    RoutesService,
+    EventsService,
+    DeliveriesService,
+    ReplayService,
+  ],
 })
 export class ManagementModule {}
