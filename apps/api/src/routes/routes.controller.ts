@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Post, UseGuards } from 
 import { z } from 'zod';
 import { AdminGuard } from '../admin.guard.js';
 import { parseInput, uuid } from '../validation.js';
+import { WorkspaceId } from '../workspace.js';
 import { RoutesService } from './routes.service.js';
 
 const createRoute = z.strictObject({ sourceId: uuid, destinationId: uuid });
@@ -12,18 +13,18 @@ export class RoutesController {
   constructor(private readonly routesService: RoutesService) {}
 
   @Post()
-  create(@Body() body: unknown) {
-    return this.routesService.create(parseInput(createRoute, body));
+  create(@WorkspaceId() workspaceId: string, @Body() body: unknown) {
+    return this.routesService.create(workspaceId, parseInput(createRoute, body));
   }
 
   @Get()
-  list() {
-    return this.routesService.list();
+  list(@WorkspaceId() workspaceId: string) {
+    return this.routesService.list(workspaceId);
   }
 
   @Delete(':id')
   @HttpCode(204)
-  async remove(@Param('id') id: string): Promise<void> {
-    await this.routesService.remove(parseInput(uuid, id));
+  async remove(@WorkspaceId() workspaceId: string, @Param('id') id: string): Promise<void> {
+    await this.routesService.remove(workspaceId, parseInput(uuid, id));
   }
 }

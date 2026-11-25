@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE_ID } from '@hookline/db';
 import { type ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { AdminGuard } from './admin.guard.js';
@@ -14,6 +15,19 @@ const request = (authorization: string | undefined) =>
 describe('AdminGuard', () => {
   it('allows the admin key', () => {
     expect(guard.canActivate(request(`Bearer ${adminApiKey}`))).toBe(true);
+  });
+
+  it('puts the default workspace on the request, ignoring any the caller sent', () => {
+    const sent = {
+      headers: { authorization: `Bearer ${adminApiKey}`, 'x-workspace-id': 'other' },
+      workspaceId: 'other',
+    };
+
+    guard.canActivate({
+      switchToHttp: () => ({ getRequest: () => sent }),
+    } as unknown as ExecutionContext);
+
+    expect(sent.workspaceId).toBe(DEFAULT_WORKSPACE_ID);
   });
 
   it.each([

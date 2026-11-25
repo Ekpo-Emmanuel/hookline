@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { type Database, DEFAULT_WORKSPACE_ID, destinations } from '@hookline/db';
+import { type Database, destinations } from '@hookline/db';
 import { checkDestinationUrl } from '@hookline/shared/destinations';
 import { encryptSecret } from '@hookline/shared/secrets';
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
@@ -22,7 +22,7 @@ export class DestinationsService {
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
-  async create(input: { name: string; url: string }) {
+  async create(workspaceId: string, input: { name: string; url: string }) {
     const checked = checkDestinationUrl(input.url, this.config.targetPolicy);
     if (!checked.ok) throw new BadRequestException([`url: ${checked.problem}`]);
 
@@ -32,7 +32,7 @@ export class DestinationsService {
       .insert(destinations)
       .values({
         id,
-        workspaceId: DEFAULT_WORKSPACE_ID,
+        workspaceId,
         name: input.name,
         // Stored in the normalized form that was validated.
         url: checked.url.href,
@@ -48,11 +48,11 @@ export class DestinationsService {
     return { ...view(single(rows)), signingSecret };
   }
 
-  async list() {
+  async list(workspaceId: string) {
     const rows = await this.db
       .select()
       .from(destinations)
-      .where(eq(destinations.workspaceId, DEFAULT_WORKSPACE_ID))
+      .where(eq(destinations.workspaceId, workspaceId))
       .orderBy(asc(destinations.id));
     return rows.map(view);
   }

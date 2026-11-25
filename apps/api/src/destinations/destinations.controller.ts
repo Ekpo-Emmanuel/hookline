@@ -2,6 +2,7 @@ import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { AdminGuard } from '../admin.guard.js';
 import { nameField, parseInput } from '../validation.js';
+import { WorkspaceId } from '../workspace.js';
 import { DestinationsService } from './destinations.service.js';
 
 const createDestination = z.strictObject({ name: nameField, url: z.string() });
@@ -12,12 +13,12 @@ export class DestinationsController {
   constructor(private readonly destinationsService: DestinationsService) {}
 
   @Post()
-  create(@Body() body: unknown) {
-    return this.destinationsService.create(parseInput(createDestination, body));
+  create(@WorkspaceId() workspaceId: string, @Body() body: unknown) {
+    return this.destinationsService.create(workspaceId, parseInput(createDestination, body));
   }
 
   @Get()
-  list() {
-    return this.destinationsService.list();
+  list(@WorkspaceId() workspaceId: string) {
+    return this.destinationsService.list(workspaceId);
   }
 }
