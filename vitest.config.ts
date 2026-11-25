@@ -1,0 +1,22 @@
+import swc from 'unplugin-swc';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  plugins: [
+    // NestJS dependency injection needs decorator metadata, which Vite's own
+    // transformer does not emit.
+    swc.vite({
+      jsc: {
+        target: 'es2024',
+        parser: { syntax: 'typescript', decorators: true },
+        transform: { legacyDecorator: true, decoratorMetadata: true },
+      },
+      module: { type: 'es6' },
+    }),
+  ],
+  // SWC does the TypeScript transform, so Vite's built-in one is turned off.
+  oxc: false,
+  test: {
+    include: ['{apps,packages}/*/src/**/*.test.ts'],
+  },
+});
