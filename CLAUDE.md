@@ -134,8 +134,8 @@ destinations.
 | Phase | Scope                                                       |
 | ----- | ----------------------------------------------------------- |
 | 0     | Setup (done)                                                |
-| 1     | Ingest: Stripe and GitHub signatures, dedupe (**current**)  |
-| 2     | Deliver: worker, backoff, sweeper                           |
+| 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
+| 2     | Deliver: worker, backoff, sweeper (**next**)                |
 | 3     | Recover: dead-letter queue, replay, circuit breaker         |
 | 4     | Dashboard                                                   |
 | 5     | Multi-tenancy                                               |
