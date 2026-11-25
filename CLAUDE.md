@@ -105,7 +105,7 @@ destinations.
   row ID is taken from Postgres (`uuidv7()`) before the insert. The key is
   `SECRET_ENCRYPTION_KEY` (32 bytes, base64). Key rotation would be a new version.
 - **Node-only code in `packages/shared`** is exported from subpaths
-  (`@hookline/shared/secrets`, `@hookline/shared/signatures`), never from the root.
+  (`@hookline/shared/secrets`, `/signatures`, `/destinations`), never from the root.
 - **Signature verifiers** are pure functions over the raw bytes, with constant-time
   comparison. Stripe: 300-second tolerance in **both** directions (the server clock must
   be accurate), any matching `v1` value is accepted. GitHub: `X-Hub-Signature-256` only.
@@ -164,6 +164,9 @@ destinations.
 
 - **No per-destination concurrency limit.** One slow destination can occupy all of the
   worker's 20 job slots. To be handled in Phase 3 with the circuit breaker.
+- **Sweeper fairness:** each sweep takes the 500 oldest due deliveries, so a large
+  backlog for one destination delays others.
+- **No real `SIGTERM` on Windows.** The signal test runs on Linux only.
 - **Cross-workspace deliveries:** `routes` cannot link rows of different workspaces,
   and ingest creates deliveries only from routes. Nothing in `deliveries` itself stops a
   manual insert that pairs an event and a destination from different workspaces.
@@ -181,7 +184,7 @@ destinations.
 | ----- | ----------------------------------------------------------- |
 | 0     | Setup (done)                                                |
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
-| 2     | Deliver: worker, backoff, sweeper (**next**)                |
+| 2     | Deliver: worker, backoff, sweeper (**current**)             |
 | 3     | Recover: dead-letter queue, replay, circuit breaker         |
 | 4     | Dashboard                                                   |
 | 5     | Multi-tenancy                                               |
@@ -203,9 +206,10 @@ Every item must be done before Hookline is reachable from the public internet.
   `Content-Length` exceeds the limit, but no test pins that down. A request without
   `Content-Length` is only cut off while it is being read. Doing the lookup first
   changes the current "size check runs before the token lookup" behavior.
-- [ ] **SSRF protection at delivery time:** resolve DNS and block private and reserved
-  IP addresses. The check at destination creation resolves nothing. This is also
-  required before the Phase 2 worker sends its first request, deployed or not.
+- [x] **SSRF protection at delivery time:** done in Phase 2 (`safePost`): DNS is
+  resolved and every address checked on each attempt, and the connection is pinned to
+  what was checked. Not covered: other names or addresses of Hookline's own host, and
+  restricting destination ports.
 - [ ] **Unresolved `esbuild` audit advisory** (moderate,
   [GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99)), reached
   through the `drizzle-kit` development dependency

@@ -3,6 +3,9 @@
 Webhook infrastructure: receive webhooks, store them durably, and deliver them reliably.
 Work in progress. Setup commands and design decisions are in [CLAUDE.md](CLAUDE.md).
 
+Delivery is **at-least-once** and unordered. If you receive webhooks from Hookline, read
+[docs/receiving-webhooks.md](docs/receiving-webhooks.md).
+
 ## Security limits: replay protection
 
 **Stripe** signs a timestamp together with the body. Hookline rejects a request whose

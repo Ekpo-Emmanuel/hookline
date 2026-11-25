@@ -47,8 +47,10 @@ $source
 create another source. `hasSigningSecret` is `False`: until you set the secret, ingest
 answers 401.
 
-To see a delivery as well as an event, add a destination and a route. Nothing is sent to
-the destination yet, because there is no delivery worker until Phase 2.
+To see a delivery as well as an event, add a destination and a route. The delivery stays
+`pending` as long as you do not start the worker. If `pnpm dev:worker` is running, it
+**sends the event to the destination URL**, so point it only at a receiver you control.
+See [receiving-webhooks.md](receiving-webhooks.md).
 
 ```powershell
 $destination = Invoke-RestMethod -Method Post -Uri "$api/destinations" -Headers $admin -ContentType 'application/json' -Body (@{ name = 'example'; url = 'https://example.com/hook' } | ConvertTo-Json)
