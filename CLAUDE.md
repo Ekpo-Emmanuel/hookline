@@ -80,6 +80,14 @@ destinations.
   be accurate), any matching `v1` value is accepted. GitHub: `X-Hub-Signature-256` only.
   Tests also check against the official `stripe` library (test-only dependency) and
   GitHub's documented test vector.
+- **Body parsing:** NestJS's global parser is off. `/i` gets the raw bytes for any
+  content type, limited to `INGEST_MAX_BODY_BYTES` (default 5 MiB, 413 above it);
+  compressed bodies get 415. Management paths get a JSON parser. Register a parser for
+  each new path. The size check runs before the token lookup.
+- **Admin access** until Phase 5: `Authorization: Bearer <ADMIN_API_KEY>` (at least 32
+  characters, constant-time compare).
+- **Logging:** never log ingest URLs (they contain the token) or raw database errors
+  (Drizzle's message includes query parameters).
 - **Raw body** is stored as `bytea`, byte for byte. Never re-serialize it.
 - **Ingest tokens** are stored only as hashes. The full URL is shown once, at creation.
 - **Queue:** the BullMQ `jobId` is the delivery ID, so duplicate enqueues collapse.
@@ -128,7 +136,8 @@ cp .env.example .env
 docker compose up -d --wait
 pnpm install
 pnpm db:migrate
-pnpm test            # needs Postgres; uses throwaway databases
+pnpm test            # builds first; needs Postgres; uses throwaway databases
+pnpm dev:api         # needs the API variables in .env, see .env.example
 pnpm typecheck       # also the build
 pnpm lint
 pnpm format:check

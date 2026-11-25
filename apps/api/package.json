@@ -4,13 +4,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node dist/main.js"
+    "start": "node --env-file-if-exists=../../.env dist/main.js"
   },
   "dependencies": {
+    "@hookline/db": "workspace:*",
+    "@hookline/shared": "workspace:*",
     "@nestjs/common": "^12.6.0",
     "@nestjs/core": "^12.6.0",
     "@nestjs/platform-express": "^12.6.0",
+    "drizzle-orm": "^0.45.4",
+    "express": "^5.3.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6"
   }
 }

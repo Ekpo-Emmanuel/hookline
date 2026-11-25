@@ -1,0 +1,30 @@
+import { type ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { describe, expect, it } from 'vitest';
+import { AdminGuard } from './admin.guard.js';
+import type { Config } from './config.js';
+
+const adminApiKey = 'k'.repeat(40);
+const guard = new AdminGuard({ adminApiKey } as Config);
+
+const request = (authorization: string | undefined) =>
+  ({
+    switchToHttp: () => ({ getRequest: () => ({ headers: { authorization } }) }),
+  }) as ExecutionContext;
+
+describe('AdminGuard', () => {
+  it('allows the admin key', () => {
+    expect(guard.canActivate(request(`Bearer ${adminApiKey}`))).toBe(true);
+  });
+
+  it.each([
+    ['no header', undefined],
+    ['no scheme', adminApiKey],
+    ['another scheme', `Basic ${adminApiKey}`],
+    ['an empty key', 'Bearer '],
+    ['a wrong key', `Bearer ${'x'.repeat(40)}`],
+    ['a prefix of the key', `Bearer ${adminApiKey.slice(1)}`],
+    ['a longer key', `Bearer ${adminApiKey}k`],
+  ])('rejects %s', (_name, authorization) => {
+    expect(() => guard.canActivate(request(authorization))).toThrow(UnauthorizedException);
+  });
+});
