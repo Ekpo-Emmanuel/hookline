@@ -1,10 +1,12 @@
 /**
  * The backstop that rebuilds the queue from Postgres: after a lost enqueue, a wiped
- * Redis, a crashed worker, or a destination that may be probed or has recovered. Any
- * number of sweepers can run, because duplicate adds of one attempt collapse.
+ * Redis, a crashed worker, or a destination that may be probed or has recovered. Each
+ * sweep first expires deliveries that are past the age limit. Any number of sweepers can
+ * run: duplicate adds of one attempt collapse, and expiry skips rows that are locked.
  */
 import type { Database } from '@hookline/db';
 import type { DeliveryQueue } from '@hookline/queue';
+import { expireOverdue } from './expiry.js';
 import { findOffers, type Offer } from './offers.js';
 
 /** The most deliveries one sweep enqueues, over all destinations. */
@@ -30,12 +32,21 @@ export function startSweeper(
   queue: DeliveryQueue,
   intervalMs: number,
   onError: (error: unknown) => void,
+  onExpired: (count: number) => void = () => undefined,
 ) {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let current: Promise<void> = Promise.resolve();
 
   const run = async () => {
+    // Expiry first, so that an overdue delivery is not offered. It needs only
+    // Postgres, and a failure in one step does not skip the other.
+    try {
+      const expired = await expireOverdue(db);
+      if (expired > 0) onExpired(expired);
+    } catch (error) {
+      onError(error);
+    }
     try {
       await sweepOnce(db, queue);
     } catch (error) {

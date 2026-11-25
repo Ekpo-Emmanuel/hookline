@@ -19,7 +19,7 @@ import {
   events,
 } from '@hookline/db';
 import { and, count, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
-import { DESTINATION_LIMIT, evidenceOf, EXPIRY_MS } from './breaker-policy.js';
+import { DESTINATION_LIMIT, evidenceOf } from './breaker-policy.js';
 import {
   admission,
   fromNow,
@@ -66,13 +66,13 @@ export type Claim =
 const cycleAttempts = (row: { attemptCount: number; attemptBudgetBase: number }) =>
   row.attemptCount - row.attemptBudgetBase;
 
-const markedDead = (reason: 'attempts_exhausted' | 'expired') => ({
+const markedDead = {
   status: 'dead' as const,
   deadAt: sql`now()`,
-  deadReason: reason,
+  deadReason: 'attempts_exhausted' as const,
   nextAttemptAt: null,
   lockedUntil: null,
-});
+};
 
 const isDue = (deliveryId: string, expectedCount: number) =>
   and(
@@ -159,7 +159,7 @@ export function claimDelivery(
       if (row.attemptCount - budgetBase >= maxAttempts) {
         await tx
           .update(deliveries)
-          .set({ ...markedDead('attempts_exhausted'), attemptBudgetBase: budgetBase })
+          .set({ ...markedDead, attemptBudgetBase: budgetBase })
           .where(eq(deliveries.id, deliveryId));
         return { kind: 'exhausted', destinationId: row.destinationId };
       }
@@ -226,8 +226,6 @@ const lockDelivery = (tx: Transaction, deliveryId: string) =>
       destinationId: deliveries.destinationId,
       attemptCount: deliveries.attemptCount,
       attemptBudgetBase: deliveries.attemptBudgetBase,
-      /** Older than the limit, counted from creation or the latest replay. */
-      pastExpiry: sql<boolean>`coalesce(${deliveries.replayedAt}, ${deliveries.createdAt}) < now() - make_interval(secs => ${EXPIRY_MS / 1000}::double precision)`,
     })
     .from(deliveries)
     .where(eq(deliveries.id, deliveryId))
@@ -302,8 +300,8 @@ export type FailureEffect =
  * and never marked dead here.
  *
  * A probe that fails does not use up the retry budget, so that waiting for a broken
- * destination cannot exhaust a delivery. Instead, a probe that fails past the age limit
- * expires it. A neutral answer closes the circuit and is an ordinary failed attempt.
+ * destination cannot exhaust a delivery. The age limit is applied separately, by
+ * `expireOverdue`. A neutral answer closes the circuit and is an ordinary failed attempt.
  */
 export function finishFailure(
   db: Database,
@@ -329,14 +327,8 @@ export function finishFailure(
     const failedProbe = reported.isProbe && evidence !== 'neutral';
     const budgetBase = locked.attemptBudgetBase + (failedProbe ? 1 : 0);
 
-    let deadReason: 'attempts_exhausted' | 'expired' | undefined;
-    if (next !== 'release') {
-      if (failedProbe) {
-        if (locked.pastExpiry) deadReason = 'expired';
-      } else if (attemptNumber - budgetBase >= next.maxAttempts) {
-        deadReason = 'attempts_exhausted';
-      }
-    }
+    const exhausted =
+      next !== 'release' && !failedProbe && attemptNumber - budgetBase >= next.maxAttempts;
 
     // Part two: nothing newer has happened to the delivery. The attempt row above is
     // kept either way, as the record of what happened.
@@ -345,9 +337,7 @@ export function finishFailure(
       .update(deliveries)
       .set({
         attemptBudgetBase: budgetBase,
-        ...(deadReason
-          ? markedDead(deadReason)
-          : { nextAttemptAt: fromNow(delayMs), lockedUntil: null }),
+        ...(exhausted ? markedDead : { nextAttemptAt: fromNow(delayMs), lockedUntil: null }),
       })
       .where(and(eq(deliveries.id, deliveryId), eq(deliveries.status, 'pending')))
       .returning({ id: deliveries.id });
@@ -361,6 +351,6 @@ export function finishFailure(
       retryAfterMs: next === 'release' ? undefined : next.retryAfterMs,
     });
 
-    return deadReason ? { kind: 'dead' } : { kind: 'retry', attemptCount: attemptNumber, delayMs };
+    return exhausted ? { kind: 'dead' } : { kind: 'retry', attemptCount: attemptNumber, delayMs };
   });
 }

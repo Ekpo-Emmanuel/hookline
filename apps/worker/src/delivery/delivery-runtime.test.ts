@@ -333,3 +333,25 @@ describe('one destination with a backlog', () => {
     expect((await circuit())?.state).toBe('closed');
   }, 60_000);
 });
+
+describe('an overdue delivery', () => {
+  it('is expired by the sweeper of a real worker, and never sent', async () => {
+    const id = await newDelivery();
+    await env.db
+      .update(deliveries)
+      .set({ createdAt: new Date(Date.now() - 73 * 3_600_000) })
+      .where(eq(deliveries.id, id));
+    const messages: string[] = [];
+
+    start(env.config(), { log: (message) => messages.push(message) });
+    await until(async () => (await status(id)) === 'dead');
+    await pause(500);
+
+    expect(await readDelivery(env.db, id)).toMatchObject({
+      deadReason: 'expired',
+      attemptCount: 0,
+    });
+    expect(env.receiver.requests).toEqual([]);
+    expect(messages).toContain('Expired 1 deliveries that were pending too long');
+  });
+});

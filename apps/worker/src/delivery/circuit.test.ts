@@ -1,4 +1,4 @@
-/** The circuit breaker, probes, expiry and the concurrency limit, on real Postgres. */
+/** The circuit breaker, probes and the concurrency limit, on real Postgres. */
 import { deliveries, destinationCircuits, destinations, events } from '@hookline/db';
 import { createTestDatabase, type TestDatabase } from '@hookline/db/testing';
 import { eq, sql } from 'drizzle-orm';
@@ -368,72 +368,6 @@ describe('the retry budget of a probe', () => {
   });
 });
 
-describe('expiry', () => {
-  const age = (id: string, hours: number, column: 'createdAt' | 'replayedAt' = 'createdAt') =>
-    db
-      .update(deliveries)
-      .set({ [column]: new Date(Date.now() - hours * 3_600_000) })
-      .where(eq(deliveries.id, id));
-
-  it.each([
-    [71, 'pending', null],
-    [73, 'dead', 'expired'],
-  ])('after %i hours, a failed probe leaves the delivery %s', async (hours, status, reason) => {
-    const { ids } = await opened(2);
-    const id = ids[1] ?? '';
-    await age(id, hours);
-
-    await attempt(id, down);
-
-    expect(await readDelivery(db, id)).toMatchObject({ status, deadReason: reason });
-  });
-
-  it('counts from the latest replay', async () => {
-    const { ids } = await opened(2);
-    const id = ids[1] ?? '';
-    await age(id, 200);
-    await age(id, 1, 'replayedAt');
-
-    await attempt(id, down);
-
-    expect((await readDelivery(db, id)).status).toBe('pending');
-  });
-
-  it('never applies to an ordinary failure', async () => {
-    const { ids } = await destinationWith(1);
-    await age(ids[0], 200);
-
-    await attempt(ids[0], down);
-
-    expect((await readDelivery(db, ids[0])).status).toBe('pending');
-  });
-
-  it.each([
-    ['succeeds', ok, 'delivered'],
-    ['gets a neutral answer', http(422), 'pending'],
-    ['is interrupted by a shutdown', { outcome: 'aborted' as const, durationMs: 1 }, 'pending'],
-  ])('does not apply when an old probe %s', async (_name, result, status) => {
-    const { ids } = await opened(2);
-    const id = ids[1] ?? '';
-    await age(id, 200);
-    const claimed = await claim(id);
-
-    if (result.outcome === 'success') {
-      await finishSuccess(db, id, claimed.attemptNumber, result);
-    } else {
-      await finishFailure(
-        db,
-        id,
-        claimed.attemptNumber,
-        result,
-        result.outcome === 'aborted' ? 'release' : next,
-      );
-    }
-
-    expect((await readDelivery(db, id)).status).toBe(status);
-  });
-});
-
 describe('pause', () => {
   const setPaused = (destinationId: string, pausedAt: Date | null) =>
     db
@@ -441,7 +375,7 @@ describe('pause', () => {
       .set({ pausedAt })
       .where(eq(destinationCircuits.destinationId, destinationId));
 
-  it('refuses every claim, uses no attempt and never expires a delivery', async () => {
+  it('refuses every claim and uses no attempt, even on old deliveries', async () => {
     const { destinationId, ids } = await opened(2);
     await setPaused(destinationId, new Date());
     for (const id of ids) await makeDue(db, id);
