@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AdminGuard } from './admin.guard.js';
 import { DeliveriesController } from './deliveries/deliveries.controller.js';
 import { DeliveriesService } from './deliveries/deliveries.service.js';
+import { ReplayService } from './deliveries/replay.service.js';
 import { DestinationsController } from './destinations/destinations.controller.js';
 import { DestinationsService } from './destinations/destinations.service.js';
 import { EventsController } from './events/events.controller.js';
@@ -26,6 +27,7 @@ import { SourcesService } from './sources/sources.service.js';
     RoutesService,
     EventsService,
     DeliveriesService,
+    ReplayService,
   ],
 })
 export class ManagementModule {}
