@@ -1,2 +1,3 @@
-// Shared types and signature helpers. Signature helpers arrive in Phase 1.
+// Shared types. Node-only code is exported from subpaths, such as './secrets', so
+// that the future web app does not import it by accident.
 export {};
