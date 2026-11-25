@@ -2,7 +2,7 @@
  * Changes to a destination's circuit. Every function runs inside a transaction that has
  * already locked the delivery row: the lock order is always delivery, then circuit.
  */
-import { type Database, destinationCircuits } from '@hookline/db';
+import { closedCircuit, type Database, destinationCircuits } from '@hookline/db';
 import { and, eq, ne, or, gt, sql } from 'drizzle-orm';
 import {
   type Evidence,
@@ -17,19 +17,6 @@ type Circuit = typeof destinationCircuits.$inferSelect;
 
 export const fromNow = (milliseconds: number) =>
   sql`now() + make_interval(secs => ${milliseconds / 1000}::double precision)`;
-
-/** The closed state. It leaves a pause as it is. */
-export const closedCircuit = {
-  state: 'closed' as const,
-  consecutiveFailures: 0,
-  lastFailureAt: null,
-  openedAt: null,
-  cooldownMs: null,
-  nextProbeAt: null,
-  probeDeliveryId: null,
-  probeAttemptNumber: null,
-  probeExpiresAt: null,
-};
 
 /**
  * Locks the circuit until the transaction ends. It also returns whether its times have

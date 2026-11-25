@@ -5,6 +5,19 @@ import { destinations } from './destinations.js';
 
 export const circuitState = pgEnum('circuit_state', ['closed', 'open', 'half_open']);
 
+/** The values of a closed circuit. They leave a pause as it is. */
+export const closedCircuit = {
+  state: 'closed' as const,
+  consecutiveFailures: 0,
+  lastFailureAt: null,
+  openedAt: null,
+  cooldownMs: null,
+  nextProbeAt: null,
+  probeDeliveryId: null,
+  probeAttemptNumber: null,
+  probeExpiresAt: null,
+};
+
 /**
  * The circuit breaker and pause switch of one destination. A database trigger creates
  * the row with the destination, so every destination has exactly one. Claims lock it,
