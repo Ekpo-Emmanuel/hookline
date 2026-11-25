@@ -57,6 +57,11 @@ destinations.
   one workspace.
 - **Attempts:** `delivery_attempts` has one row per claim, with a null outcome while it
   runs. Nothing deletes rows in Phase 2.
+- **Retries:** 12 attempts. Delay after failure n is min(6 h, 10 s x 4^(n-1)) with
+  equal jitter (half fixed, half random): 16.9 to 33.8 hours in total. `Retry-After`
+  on 429 or 503 (seconds or HTTP date) can only lengthen a delay, capped at 6 h.
+- **Success is 2xx only.** Every other result is retried, including all 4xx.
+  Redirects are never followed.
 - **Delivery states:** `pending`, `delivered`, `dead`. A failed attempt leaves the
   delivery `pending` with a later `next_attempt_at`. A worker claims a delivery by
   setting `locked_until`, so the claim of a crashed worker expires.
