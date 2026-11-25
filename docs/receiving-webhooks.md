@@ -58,6 +58,12 @@ a request, record its delivery ID in the same transaction as your own changes, a
 an ID you have already processed. Keep IDs for at least a few days, because retries can
 span about 34 hours of scheduled delay plus queue time.
 
+**A replay reuses the delivery ID.** When an operator replays a failed delivery, it
+arrives with the same `X-Hookline-Delivery-Id`, possibly days later. Skip it if you have
+already processed that ID. Record an ID only once your processing has succeeded, so
+that a replay can still repair work that failed, and keep IDs for as long as you want
+replays to be safe.
+
 **There is no ordering guarantee.** A retried delivery can arrive after newer ones.
 
 ## Responding
@@ -67,5 +73,5 @@ span about 34 hours of scheduled delay plus queue time.
 - Any other status is a failure and is retried, including every 4xx. Redirects are not
   followed.
 - On `429` or `503`, a `Retry-After` header can delay the next attempt by up to 6 hours.
-- After 12 failed attempts, the delivery is marked dead.
+- After 12 failed attempts, the delivery is marked dead. An operator can replay it.
 - Hookline stores the first 2 KiB of your response body. Do not put secrets in it.
