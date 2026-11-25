@@ -43,6 +43,7 @@ jobs:
     env:
       DATABASE_URL: postgres://hookline:hookline@127.0.0.1:5432/hookline
       REDIS_URL: redis://127.0.0.1:6379
+      NEXT_TELEMETRY_DISABLED: 1
 
     steps:
       - name: Check the Redis eviction policy
@@ -59,5 +60,7 @@ jobs:
       # Also builds the packages, which type-aware linting across packages needs.
       - run: pnpm typecheck
       - run: pnpm lint
+      # Needs no dashboard variables: they are read when the server runs.
+      - run: pnpm build:web
       - run: pnpm db:migrate
       - run: pnpm test

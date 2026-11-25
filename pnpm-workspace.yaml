@@ -8,3 +8,7 @@ allowBuilds:
   esbuild: true
   # An optional native speed-up for BullMQ's serializer. Not needed.
   msgpackr-extract: false
+
+# Refuse versions published less than a day ago. Setting it explicitly also makes pnpm
+# strict: it fails instead of installing a newer version and adding an exclusion.
+minimumReleaseAge: 1440
