@@ -31,7 +31,8 @@ closes the circuit. An answer of 400, 413, 415 or 422 also closes it, because th
 destination is reachable and the problem may be that one payload.
 
 `POST /destinations/:id/pause` stops new attempts; `/resume` lifts the pause, closes
-the circuit and restarts the 72-hour expiry window. At most 5 deliveries per destination are in progress at once.
+the circuit and restarts the 72-hour expiry window. At most 5 deliveries per destination
+are in progress at once.
 
 ### 72-hour expiry
 
