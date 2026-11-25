@@ -76,8 +76,18 @@ destinations.
 - **Limits per attempt:** one 15 s deadline from DNS to response body; at most 16 KiB
   of the response is read and 2 KiB stored. The status decides the result.
 - **Delivery states:** `pending`, `delivered`, `dead`. A failed attempt leaves the
-  delivery `pending` with a later `next_attempt_at`. A worker claims a delivery by
-  setting `locked_until`, so the claim of a crashed worker expires.
+  delivery `pending` with a later `next_attempt_at`.
+- **Claiming** is one `UPDATE ... RETURNING` that also inserts the attempt row, in one
+  transaction. `attempt_count` counts attempts **started**: it goes up at the claim and
+  **never down**. The claim sets `locked_until` and `next_attempt_at` to now plus the
+  lease (60 s; at least twice the timeout; never renewed). So the claim of a crashed
+  worker expires, and the next claim marks its attempt `abandoned`.
+- **Fencing:** a failure applies only while `attempt_count` is the worker's own. A
+  success applies even after the lease is lost, because the destination accepted it.
+  If the 12th attempt never reports back, the next claim marks the delivery `dead`.
+  Transactions lock the delivery row before attempt rows.
+- **For Phase 3:** replay must not reset `attempt_count`; it needs its own column that
+  grants a new attempt budget. A circuit breaker belongs in the claim step.
 - A pending delivery always has `next_attempt_at`. New deliveries use `now()`, so the
   sweeper recovers them if enqueueing fails after commit.
 - **The guarantee is at-least-once.** A worker can crash after the destination accepts
