@@ -122,8 +122,9 @@ destinations.
   **does not use the retry budget** (`attempt_budget_base + 1`, also when abandoned),
   and is delayed by its backoff so that another can go next.
 - **72 h expiry** (`expireOverdue`, a sweeper pass before the offers): a `pending`
-  delivery more than 72 h after creation or latest replay becomes `dead` / `expired`,
-  whether or not it was ever attempted. At most 500 per pass, oldest first,
+  delivery more than 72 h after the latest of creation, replay and resume
+  (`destination_circuits.resumed_at`) becomes `dead` / `expired`, whether or not it was
+  ever attempted. At most 500 per pass, oldest first,
   `SKIP LOCKED`. Skips paused destinations and live leases. Closes unfinished attempts
   in the same transaction (required by the fence). A pause racing a pass may be seen one
   pass late. **No attempt result expires a delivery.**
@@ -132,7 +133,10 @@ destinations.
 - **Claim order:** lock the delivery row, then the circuit row (`FOR NO KEY UPDATE`).
   Finishing uses the same order.
 - **Pause and resume:** `POST /destinations/:id/pause` and `/resume`, safe to repeat.
-  Attempts already out finish. Resume also closes the circuit.
+  Attempts already out finish. Resume also closes the circuit. Only a resume that lifts
+  a pause sets `resumed_at`, so repeating it cannot postpone expiry. The restart is read
+  from the circuit row, so resume writes one row and `replayed_at` keeps its meaning.
+  There is no cap on how often pause and resume can restart the window.
 - **Sweeper:** each destination is offered its free slots (one when a probe is due, none
   while paused), oldest due first, at most 1000 per sweep.
 - **Follow-up:** after an attempt ends, the worker enqueues what that destination has
@@ -225,11 +229,14 @@ destinations.
   not measured.
 - **The breaker needs consecutive failures.** A destination that fails often but not 5
   times in a row never opens, and a quiet one may not within the 10 minute gap.
-- **Expiry can drop unsent deliveries:** after a pause or a worker outage longer than
-  72 h, overdue deliveries expire before they are sent. Replay recovers them.
+- **Expiry can drop unsent deliveries:** after a worker outage longer than 72 h, overdue
+  deliveries expire before they are sent. Replay recovers them. A pause does not do
+  this: resume restarts the window.
 - **Expiry scans past old paused backlogs:** with 200,000 overdue deliveries on a paused
-  destination, one pass took about 320 to 350 ms (2.9 ms when nothing is old). A partial
-  index on pending `(destination_id, created_at)` might help; not measured.
+  destination, one pass took about 320 to 350 ms (2.9 ms when nothing is old). Old
+  deliveries of a resumed destination are scanned past in the same way until they are
+  sent or their new window ends; that case was not measured. No index was added: see the
+  pre-deploy checklist.
 - **Delivery stats are slow without a destination filter:** a few hundred
   milliseconds on 600,000 rows, because they join every delivery in the window to its
   event and source.
@@ -253,7 +260,7 @@ destinations.
 | 0     | Setup (done)                                                |
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
-| 3     | Recover: 3a replay, reads (done); 3b breaker (**current**)  |
+| 3     | Recover: 3a replay, reads; 3b breaker (done)                |
 | 4     | Dashboard                                                   |
 | 5     | Multi-tenancy                                               |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
@@ -267,6 +274,11 @@ in place before anything writes a secret.
 Every item must be done before Hookline is reachable from the public internet.
 
 - [ ] **Ingest rate limiting.** `POST /i/:token` has none.
+- [ ] **Expiry scan cost with an old backlog.** Each sweep of each worker scans past
+  overdue deliveries that it must not expire (paused or recently resumed destinations):
+  about 320 to 350 ms for 200,000 on a paused one. A partial index on pending
+  `(destination_id, created_at)` might help. It is not measured and would add to the
+  cost of every ingest. Measure it, then add it or accept the cost explicitly.
 - [ ] **Reject by `Content-Length` and look up the token before buffering the body.**
   Today the body is buffered, up to `INGEST_MAX_BODY_BYTES`, before the token lookup, so
   a caller without a valid token can make the API hold that much per request. The

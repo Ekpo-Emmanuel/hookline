@@ -83,12 +83,21 @@ export class DestinationsService {
   /**
    * Lifts a pause and also closes the circuit: the operator says that the destination
    * is ready. Safe to repeat. The sweeper picks up what is waiting.
+   *
+   * Lifting a pause restarts the age limit of what is waiting. Without a pause to lift,
+   * it does not, so repeating the call cannot postpone expiry.
    */
   async resume(workspaceId: string, destinationId: string) {
     const { id } = await this.get(workspaceId, destinationId);
     await this.db
       .update(destinationCircuits)
-      .set({ ...closedCircuit, pausedAt: null })
+      .set({
+        ...closedCircuit,
+        pausedAt: null,
+        // The right-hand side sees the row as it was before this update.
+        resumedAt: sql`CASE WHEN ${destinationCircuits.pausedAt} IS NULL
+          THEN ${destinationCircuits.resumedAt} ELSE now() END`,
+      })
       .where(eq(destinationCircuits.destinationId, id));
     return this.get(workspaceId, id);
   }

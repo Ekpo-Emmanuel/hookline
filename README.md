@@ -30,13 +30,15 @@ doubling to at most 10 minutes, one waiting delivery is sent as a **probe**. A s
 closes the circuit. An answer of 400, 413, 415 or 422 also closes it, because the
 destination is reachable and the problem may be that one payload.
 
-`POST /destinations/:id/pause` stops new attempts; `/resume` lifts the pause and closes
-the circuit. At most 5 deliveries per destination are in progress at once.
+`POST /destinations/:id/pause` stops new attempts; `/resume` lifts the pause, closes
+the circuit and restarts the 72-hour expiry window. At most 5 deliveries per destination
+are in progress at once.
 
 ### 72-hour expiry
 
 **This is built and active.** A delivery that is still pending more than **72 hours**
-after it was created, or last replayed, is marked **dead** with the reason `expired`.
+after the latest of these is marked **dead** with the reason `expired`: its creation, its
+last replay, or the last time its destination was resumed from a pause.
 It does not matter why it is pending: waiting behind an open circuit, waiting for a
 retry, or never attempted. A failed probe does not use up the 12-attempt retry budget,
 so this age limit is what stops deliveries to a broken destination from waiting forever.
@@ -45,12 +47,15 @@ so this age limit is what stops deliveries to a broken destination from waiting 
   and worker, oldest first. A large backlog takes several sweeps.
 - An attempt that is in progress is allowed to finish. If it fails, a later sweep
   expires the delivery.
-- **Paused destinations are skipped.** The clock keeps running during a pause.
-  **So if you resume after a delivery has passed 72 hours, the next sweep expires it, and
-  it will usually not be sent first.** Replay it from the dead-letter queue to send it.
-- **The same applies after an outage of Hookline itself.** If no worker runs for a long
-  time, deliveries that passed 72 hours meanwhile expire when a worker starts, even if
-  they were never attempted.
+- **Paused destinations are skipped, and resuming restarts the clock.** Every pending
+  delivery of the destination gets a new 72 hours from the resume, however long the pause
+  was, so a long pause does not expire deliveries before they can be sent. Whatever is
+  still pending 72 hours later expires. Only a resume that lifts a pause does this:
+  calling `/resume` on a destination that is not paused still closes the circuit, but
+  leaves the clock alone. Each new pause and resume restarts it again.
+- **An outage of Hookline itself does not restart the clock.** If no worker runs for a
+  long time, deliveries that passed 72 hours meanwhile expire when a worker starts, even
+  if they were never attempted. Replay them from the dead-letter queue to send them.
 - An expired delivery can be replayed like any other dead one, and the replay starts a
   new 72 hours. A large expired backlog can be replayed in bulk, 1,000 at a time.
 

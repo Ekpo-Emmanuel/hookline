@@ -77,6 +77,39 @@ describe('pause and resume', () => {
     expect((await act(id, 'resume')).circuit.pausedAt).toBeNull();
   });
 
+  it('restart the age limit only when a resume lifts a pause', async () => {
+    const id = await createDestination(app.db);
+    const resumedAt = async () => {
+      const [row] = await app.db
+        .select({ resumedAt: destinationCircuits.resumedAt })
+        .from(destinationCircuits)
+        .where(eq(destinationCircuits.destinationId, id));
+      return row?.resumedAt;
+    };
+    const longAgo = new Date('2020-01-01T00:00:00Z');
+
+    // Resume also closes an open circuit. That alone must not restart the limit.
+    await openCircuit(id);
+    await act(id, 'resume');
+    expect(await resumedAt()).toBeNull();
+
+    await act(id, 'pause');
+    expect(await resumedAt()).toBeNull();
+    await act(id, 'resume');
+    expect(await resumedAt()).toBeInstanceOf(Date);
+
+    await app.db
+      .update(destinationCircuits)
+      .set({ resumedAt: longAgo })
+      .where(eq(destinationCircuits.destinationId, id));
+    await act(id, 'resume');
+    await act(id, 'pause');
+    expect(await resumedAt()).toEqual(longAgo);
+
+    await act(id, 'resume');
+    expect((await resumedAt())?.getTime()).toBeGreaterThan(longAgo.getTime());
+  });
+
   it('keep the circuit state while paused, and close it on resume', async () => {
     const id = await createDestination(app.db);
     await openCircuit(id);
@@ -129,7 +162,9 @@ describe('pause and resume', () => {
     },
   );
 
-  it('stop a real worker from sending, without using attempts, until resumed', async () => {
+  // The deliveries are past the age limit, as after a long pause. The worker's sweeper
+  // expires overdue deliveries before it offers any, so they must not count as overdue.
+  it('stop a real worker until resumed, then send even what waited over 72 hours', async () => {
     const receiver = await startReceiver();
     const sourceId = await createSource(app.db);
     const destinationId = await createDestination(app.db);
@@ -150,6 +185,10 @@ describe('pause and resume', () => {
       ids.push(await createDelivery(app.db, { sourceId, destinationId }));
     }
     const rows = () => app.db.select().from(deliveries).where(inArray(deliveries.id, ids));
+    await app.db
+      .update(deliveries)
+      .set({ createdAt: sql`now() - interval '100 hours'` })
+      .where(inArray(deliveries.id, ids));
     const worker = startDeliveryRuntime(
       loadConfig({
         DATABASE_URL: app.config.databaseUrl,
