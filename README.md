@@ -35,21 +35,24 @@ the circuit. At most 5 deliveries per destination are in progress at once.
 
 ### 72-hour expiry
 
-**This is built and active.** A failed probe does not use up a delivery's 12-attempt
-retry budget, so a broken destination cannot exhaust its deliveries. So that they cannot
-wait forever, a delivery whose probe fails more than **72 hours** after it was created
-or last replayed is marked **dead** with the reason `expired`.
+**This is built and active.** A delivery that is still pending more than **72 hours**
+after it was created, or last replayed, is marked **dead** with the reason `expired`.
+It does not matter why it is pending: waiting behind an open circuit, waiting for a
+retry, or never attempted. A failed probe does not use up the 12-attempt retry budget,
+so this age limit is what stops deliveries to a broken destination from waiting forever.
 
-- Expiry happens **only when a probe fails**. It is not a timer: at most one delivery
-  per probe can expire, and a delivery that is not probed stays pending however old it
-  is. With probes up to 10 minutes apart, a large backlog behind a broken destination
-  drains into the dead-letter queue very slowly.
-- A probe that is interrupted because its worker is shutting down never expires a
-  delivery.
-- A paused destination is not probed, so nothing expires while it is paused. An old
-  delivery can expire at its first failed probe afterwards.
+- The worker's sweeper applies it, every 5 seconds, to at most 500 deliveries per sweep
+  and worker, oldest first. A large backlog takes several sweeps.
+- An attempt that is in progress is allowed to finish. If it fails, a later sweep
+  expires the delivery.
+- **Paused destinations are skipped.** The clock keeps running during a pause.
+  **So if you resume after a delivery has passed 72 hours, the next sweep expires it, and
+  it will usually not be sent first.** Replay it from the dead-letter queue to send it.
+- **The same applies after an outage of Hookline itself.** If no worker runs for a long
+  time, deliveries that passed 72 hours meanwhile expire when a worker starts, even if
+  they were never attempted.
 - An expired delivery can be replayed like any other dead one, and the replay starts a
-  new 72 hours.
+  new 72 hours. A large expired backlog can be replayed in bulk, 1,000 at a time.
 
 ## Security limits: replay protection
 

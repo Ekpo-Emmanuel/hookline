@@ -121,9 +121,12 @@ destinations.
   replaced once its lease-long window expires. A probe that does not close the circuit
   **does not use the retry budget** (`attempt_budget_base + 1`, also when abandoned),
   and is delayed by its backoff so that another can go next.
-- **72 h expiry:** such a failed probe, more than 72 h after creation or latest replay,
-  marks the delivery `dead` / `expired`. A probe interrupted by shutdown does not, and
-  an abandoned one only refunds. Paused destinations are never probed.
+- **72 h expiry** (`expireOverdue`, a sweeper pass before the offers): a `pending`
+  delivery more than 72 h after creation or latest replay becomes `dead` / `expired`,
+  whether or not it was ever attempted. At most 500 per pass, oldest first,
+  `SKIP LOCKED`. Skips paused destinations and live leases. Closes unfinished attempts
+  in the same transaction (required by the fence). A pause racing a pass may be seen one
+  pass late. **No attempt result expires a delivery.**
 - **Per-destination limit:** 5 unexpired leases (half-open allows only the probe),
   counted while holding the circuit row lock.
 - **Claim order:** lock the delivery row, then the circuit row (`FOR NO KEY UPDATE`).
@@ -222,7 +225,11 @@ destinations.
   not measured.
 - **The breaker needs consecutive failures.** A destination that fails often but not 5
   times in a row never opens, and a quiet one may not within the 10 minute gap.
-- **Expiry is slow for a large backlog:** at most one delivery per probe.
+- **Expiry can drop unsent deliveries:** after a pause or a worker outage longer than
+  72 h, overdue deliveries expire before they are sent. Replay recovers them.
+- **Expiry scans past old paused backlogs:** with 200,000 overdue deliveries on a paused
+  destination, one pass took about 320 to 350 ms (2.9 ms when nothing is old). A partial
+  index on pending `(destination_id, created_at)` might help; not measured.
 - **Delivery stats are slow without a destination filter:** a few hundred
   milliseconds on 600,000 rows, because they join every delivery in the window to its
   event and source.
