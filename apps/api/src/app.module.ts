@@ -3,6 +3,7 @@ import { CONFIG, type Config } from './config.js';
 import { DatabaseModule } from './database.module.js';
 import { IngestModule } from './ingest/ingest.module.js';
 import { ManagementModule } from './management.module.js';
+import { QueueModule } from './queue.module.js';
 
 @Global()
 @Module({})
@@ -21,7 +22,13 @@ export class AppModule {
   static register(config: Config): DynamicModule {
     return {
       module: AppModule,
-      imports: [ConfigModule.register(config), DatabaseModule, ManagementModule, IngestModule],
+      imports: [
+        ConfigModule.register(config),
+        DatabaseModule,
+        QueueModule,
+        ManagementModule,
+        IngestModule,
+      ],
     };
   }
 }

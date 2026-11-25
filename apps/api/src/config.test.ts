@@ -4,6 +4,7 @@ import { loadConfig } from './config.js';
 
 const valid = {
   DATABASE_URL: 'postgres://localhost/db',
+  REDIS_URL: 'redis://127.0.0.1:6379',
   ADMIN_API_KEY: 'a'.repeat(32),
   SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   PUBLIC_BASE_URL: 'https://hooks.example.com/',
@@ -29,13 +30,16 @@ describe('loadConfig', () => {
     expect(loadConfig({ ...valid, NODE_ENV: nodeEnv }).targetPolicy.allowHttp).toBe(expected);
   });
 
-  it.each(['DATABASE_URL', 'ADMIN_API_KEY', 'SECRET_ENCRYPTION_KEY', 'PUBLIC_BASE_URL'] as const)(
-    'requires %s',
-    (name) => {
-      expect(() => loadConfig({ ...valid, [name]: undefined })).toThrow(name);
-      expect(() => loadConfig({ ...valid, [name]: '' })).toThrow(name);
-    },
-  );
+  it.each([
+    'DATABASE_URL',
+    'REDIS_URL',
+    'ADMIN_API_KEY',
+    'SECRET_ENCRYPTION_KEY',
+    'PUBLIC_BASE_URL',
+  ] as const)('requires %s', (name) => {
+    expect(() => loadConfig({ ...valid, [name]: undefined })).toThrow(name);
+    expect(() => loadConfig({ ...valid, [name]: '' })).toThrow(name);
+  });
 
   it.each([
     ['ADMIN_API_KEY', 'short-admin-key'],

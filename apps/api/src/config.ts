@@ -1,3 +1,4 @@
+import { DEFAULT_QUEUE_PREFIX } from '@hookline/queue';
 import { loadTargetPolicy, type TargetPolicy } from '@hookline/shared/destinations';
 import { parseEncryptionKey } from '@hookline/shared/secrets';
 import { z } from 'zod';
@@ -8,6 +9,8 @@ export const DEFAULT_INGEST_MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 export interface Config {
   databaseUrl: string;
+  redisUrl: string;
+  queuePrefix: string;
   adminApiKey: string;
   secretEncryptionKey: Buffer;
   /** Origin that ingest URLs are built from, without a trailing slash. */
@@ -19,6 +22,8 @@ export interface Config {
 
 const environment = z.object({
   DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+  QUEUE_PREFIX: z.string().min(1).default(DEFAULT_QUEUE_PREFIX),
   ADMIN_API_KEY: z.string().min(32, 'must be at least 32 characters'),
   SECRET_ENCRYPTION_KEY: z.string().transform((value, context) => {
     try {
@@ -48,6 +53,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 
   return {
     databaseUrl: values.DATABASE_URL,
+    redisUrl: values.REDIS_URL,
+    queuePrefix: values.QUEUE_PREFIX,
     adminApiKey: values.ADMIN_API_KEY,
     secretEncryptionKey: values.SECRET_ENCRYPTION_KEY,
     publicBaseUrl: values.PUBLIC_BASE_URL.replace(/\/+$/, ''),

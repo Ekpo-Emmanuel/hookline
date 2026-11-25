@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { createTestDatabase } from '@hookline/db/testing';
+import { deleteQueueKeys, newQueuePrefix, testRedisUrl } from '@hookline/queue/testing';
 import { loadConfig } from './config.js';
 import { createApp } from './create-app.js';
+import { DeliveryQueueService } from './queue.module.js';
 
 /** The real application over real HTTP, on a throwaway Postgres database. */
 export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
@@ -9,6 +11,8 @@ export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
   const adminApiKey = randomBytes(32).toString('hex');
   const config = loadConfig({
     DATABASE_URL: database.url,
+    REDIS_URL: testRedisUrl(),
+    QUEUE_PREFIX: newQueuePrefix(),
     ADMIN_API_KEY: adminApiKey,
     SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     PUBLIC_BASE_URL: 'https://hooks.example.test',
@@ -44,7 +48,15 @@ export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
   const stop = async () => {
     await app.close();
     await database.drop();
+    await deleteQueueKeys(testRedisUrl(), config.queuePrefix);
   };
 
-  return { db: database.db, config, baseUrl, admin, stop };
+  /** The queue connects in the background, and enqueueing is skipped until then. */
+  const queueReady = async () => {
+    if (!(await app.get(DeliveryQueueService).queue.waitUntilReady(5000))) {
+      throw new Error('The queue did not connect');
+    }
+  };
+
+  return { db: database.db, config, baseUrl, admin, queueReady, stop };
 }

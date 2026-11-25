@@ -157,6 +157,7 @@ destinations.
 - **Scheduling:** after a failure commits, the worker adds the next ID with the
   remaining delay plus 500 ms. The **sweeper** (in every worker, every 5 s, 500 oldest
   due rows) covers lost adds, a wiped Redis and crashed workers.
+- **Ingest** enqueues after its commit, in parallel, and answers 200 even if that fails.
 - **Worker:** 20 concurrent jobs and up to 20 database connections.
 
 ## Known limits

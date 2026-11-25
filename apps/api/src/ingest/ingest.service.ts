@@ -12,6 +12,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DATABASE } from '../database.module.js';
+import { DeliveryQueueService } from '../queue.module.js';
 import { hashIngestToken } from '../sources/ingest-token.js';
 import { type ProviderEvent, providers } from './provider-event.js';
 
@@ -24,6 +25,7 @@ export class IngestService {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly deliveryQueue: DeliveryQueueService,
   ) {}
 
   async receive(token: string, rawBody: Buffer, headers: IncomingHttpHeaders) {
@@ -49,20 +51,22 @@ export class IngestService {
     const event = provider.identify(rawBody, headers);
     if (!event) throw new BadRequestException('Missing or invalid event ID or type');
 
-    const stored = await this.store(source.id, event, rawBody, headers);
-    return { received: true, duplicate: !stored };
+    const created = await this.store(source.id, event, rawBody, headers);
+    if (created) await this.enqueue(created);
+    return { received: true, duplicate: !created };
   }
 
   /**
    * Stores the event and its deliveries in one transaction, so that an event never
-   * exists without them. Returns false for a duplicate, which changes nothing.
+   * exists without them. Returns the new delivery IDs, or undefined for a duplicate,
+   * which changes nothing.
    */
   private async store(
     sourceId: string,
     event: ProviderEvent,
     rawBody: Buffer,
     headers: IncomingHttpHeaders,
-  ): Promise<boolean> {
+  ): Promise<string[] | undefined> {
     return this.db.transaction(
       async (tx) => {
         // A concurrent duplicate waits here for the first transaction. It inserts
@@ -72,23 +76,39 @@ export class IngestService {
           .values({ sourceId, ...event, rawBody, headers: storableHeaders(headers) })
           .onConflictDoNothing({ target: [events.sourceId, events.providerEventId] })
           .returning({ id: events.id });
-        if (!inserted) return false;
+        if (!inserted) return undefined;
 
         const matching = await tx
           .select({ destinationId: routes.destinationId })
           .from(routes)
           .where(eq(routes.sourceId, sourceId));
-        if (matching.length > 0) {
-          // status and next_attempt_at default to pending and now().
-          await tx
-            .insert(deliveries)
-            .values(matching.map(({ destinationId }) => ({ eventId: inserted.id, destinationId })));
-        }
-        return true;
+        if (matching.length === 0) return [];
+        // status and next_attempt_at default to pending and now().
+        const created = await tx
+          .insert(deliveries)
+          .values(matching.map(({ destinationId }) => ({ eventId: inserted.id, destinationId })))
+          .returning({ id: deliveries.id });
+        return created.map((delivery) => delivery.id);
       },
       // The duplicate handling above relies on this level.
       { isolationLevel: 'read committed' },
     );
+  }
+
+  /**
+   * After the commit, and best effort: each add gives up within 250 ms, and the
+   * worker's sweeper finds whatever was not queued. Ingest never fails because of Redis.
+   */
+  private async enqueue(deliveryIds: string[]): Promise<void> {
+    const results = await Promise.all(
+      deliveryIds.map((deliveryId) =>
+        this.deliveryQueue.queue.enqueue({ deliveryId, attemptCount: 0 }),
+      ),
+    );
+    const missed = results.filter((queued) => !queued).length;
+    if (missed > 0) {
+      this.logger.warn(`Left ${String(missed)} deliveries for the sweeper to enqueue`);
+    }
   }
 
   /** The caller learns only that it was refused. The reason goes to the log. */
