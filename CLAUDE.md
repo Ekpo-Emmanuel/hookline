@@ -66,6 +66,15 @@ destinations.
   `v1=` HMAC-SHA256 over `<timestamp>.<deliveryId>.<body>`. Forwarded, unsigned:
   `Content-Type` and the `X-GitHub-*` event, delivery and hook ID headers. Provider
   signatures are not forwarded. Receiver rules: `docs/receiving-webhooks.md`.
+- **SSRF at delivery (`safePost`)** is the only way to send to a destination. Each
+  attempt rechecks the URL, resolves with the system resolver (`dns.lookup`), rejects
+  the destination if **any** address is blocked, and connects only to the checked
+  addresses. IP literals are checked separately, because Node skips `lookup` for them.
+  `node:http` with `agent: false`: no redirects, no environment proxy, no pooled
+  connections. Any public port is allowed. A timed-out `dns.lookup` still occupies a
+  libuv thread until it ends.
+- **Limits per attempt:** one 15 s deadline from DNS to response body; at most 16 KiB
+  of the response is read and 2 KiB stored. The status decides the result.
 - **Delivery states:** `pending`, `delivered`, `dead`. A failed attempt leaves the
   delivery `pending` with a later `next_attempt_at`. A worker claims a delivery by
   setting `locked_until`, so the claim of a crashed worker expires.

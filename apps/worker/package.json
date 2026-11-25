@@ -7,9 +7,14 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@hookline/db": "workspace:*",
+    "@hookline/shared": "workspace:*",
     "@nestjs/common": "^12.6.0",
     "@nestjs/core": "^12.6.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "selfsigned": "^5.5.0"
   }
 }
