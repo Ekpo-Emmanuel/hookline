@@ -84,3 +84,28 @@ describe('the dead-letter columns migration', () => {
     ]);
   });
 });
+
+describe('destination circuits', () => {
+  it('exist for destinations created before and after the migration', async () => {
+    database = await createTestDatabase({ migrate: false });
+    const { db } = database;
+    await migrate(db, { migrationsFolder: migrationsUpTo(6) });
+    const insert = (name: string) =>
+      db.execute(sql`
+        INSERT INTO destinations (workspace_id, name, url, signing_secret_encrypted)
+        SELECT id, ${name}, 'https://example.com/', 'x' FROM workspaces`);
+    await insert('before');
+
+    await runMigrations(db);
+    await insert('after');
+
+    const { rows } = await db.execute(sql`
+      SELECT d.name, c.state, c.consecutive_failures AS failures, c.paused_at AS paused
+      FROM destinations d LEFT JOIN destination_circuits c ON c.destination_id = d.id
+      ORDER BY d.name`);
+    expect(rows).toEqual([
+      { name: 'after', state: 'closed', failures: 0, paused: null },
+      { name: 'before', state: 'closed', failures: 0, paused: null },
+    ]);
+  });
+});

@@ -7,8 +7,8 @@
  * The count alone is not enough: a delivery that was marked dead and then replayed
  * keeps its count, while the attempt that was still out has been marked abandoned.
  *
- * Every transaction locks the delivery row before it touches attempt rows, so that a
- * stale worker and a new claim cannot deadlock.
+ * Every transaction locks the delivery row first, then the destination's circuit row,
+ * then attempt rows, so that transactions cannot deadlock.
  */
 import {
   type attemptOutcome,
@@ -18,7 +18,17 @@ import {
   destinations,
   events,
 } from '@hookline/db';
-import { and, asc, eq, gte, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
+import { and, count, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { DESTINATION_LIMIT, evidenceOf } from './breaker-policy.js';
+import {
+  admission,
+  fromNow,
+  lockCircuit,
+  recordFailure,
+  recordSuccess,
+  startProbe,
+  type Transaction,
+} from './circuit.js';
 
 export type AttemptOutcome = (typeof attemptOutcome.enumValues)[number];
 
@@ -37,6 +47,7 @@ export interface ClaimedDelivery {
   attemptNumber: number;
   /** The position within the current retry budget, from 1. Drives backoff. */
   cycleAttempt: number;
+  isProbe: boolean;
   destination: { id: string; url: string; signingSecretEncrypted: string };
   event: { eventType: string; rawBody: Buffer; headers: Record<string, string | string[]> };
 }
@@ -44,14 +55,24 @@ export interface ClaimedDelivery {
 export type Claim =
   | { kind: 'claimed'; delivery: ClaimedDelivery }
   /** The last allowed attempt never reported back, so the delivery is now dead. */
-  | { kind: 'exhausted' }
-  /** Not this job's turn: stale, not yet due, leased, finished or unknown. */
+  | { kind: 'exhausted'; destinationId: string }
+  /**
+   * Not now: stale, not yet due, leased, finished or unknown, or the destination is
+   * paused, its circuit is open, or it is at its limit. No attempt is used.
+   */
   | { kind: 'skipped' };
 
-type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+/** Attempts started in the current retry budget. */
+const cycleAttempts = (row: { attemptCount: number; attemptBudgetBase: number }) =>
+  row.attemptCount - row.attemptBudgetBase;
 
-const fromNow = (milliseconds: number) =>
-  sql`now() + make_interval(secs => ${milliseconds / 1000}::double precision)`;
+const markedDead = {
+  status: 'dead' as const,
+  deadAt: sql`now()`,
+  deadReason: 'attempts_exhausted' as const,
+  nextAttemptAt: null,
+  lockedUntil: null,
+};
 
 const isDue = (deliveryId: string, expectedCount: number) =>
   and(
@@ -62,65 +83,103 @@ const isDue = (deliveryId: string, expectedCount: number) =>
     or(isNull(deliveries.lockedUntil), lte(deliveries.lockedUntil, sql`now()`)),
   );
 
-/** Attempts started in the current retry budget. */
-const cycleAttempts = sql<number>`${deliveries.attemptCount} - ${deliveries.attemptBudgetBase}`;
-
-const markedDead = {
-  status: 'dead' as const,
-  deadAt: sql`now()`,
-  deadReason: 'attempts_exhausted' as const,
-  nextAttemptAt: null,
-  lockedUntil: null,
-};
-
-/** Closes attempts that a worker started and never finished. */
-async function abandonUnfinished(tx: Transaction, deliveryId: string): Promise<void> {
-  await tx
+/**
+ * Closes attempts that a worker started and never finished. Returns how many of them
+ * were probes.
+ */
+async function abandonUnfinished(tx: Transaction, deliveryId: string): Promise<number> {
+  const abandoned = await tx
     .update(deliveryAttempts)
     .set({
       outcome: 'abandoned',
       finishedAt: sql`now()`,
       error: 'The lease expired without a result',
     })
-    .where(and(eq(deliveryAttempts.deliveryId, deliveryId), isNull(deliveryAttempts.outcome)));
+    .where(and(eq(deliveryAttempts.deliveryId, deliveryId), isNull(deliveryAttempts.outcome)))
+    .returning({ isProbe: deliveryAttempts.isProbe });
+  return abandoned.filter((attempt) => attempt.isProbe).length;
 }
 
 /**
- * Takes the lease and records the new attempt in one transaction. The UPDATE is the
- * claim: of two workers, the second waits, rechecks the conditions and changes nothing.
+ * Unexpired leases of one destination. A lease also moves next_attempt_at into the
+ * future, so the index skips the whole backlog of due deliveries.
+ */
+async function leasesInUse(tx: Transaction, destinationId: string): Promise<number> {
+  const [row] = await tx
+    .select({ total: count() })
+    .from(deliveries)
+    .where(
+      and(
+        eq(deliveries.destinationId, destinationId),
+        eq(deliveries.status, 'pending'),
+        gt(deliveries.nextAttemptAt, sql`clock_timestamp()`),
+        gt(deliveries.lockedUntil, sql`clock_timestamp()`),
+      ),
+    );
+  return row?.total ?? 0;
+}
+
+/**
+ * Takes the lease and records the new attempt in one transaction. It locks the delivery
+ * row, so that of two workers the second waits, rechecks the conditions and finds
+ * nothing. Then it locks the destination's circuit row, which makes the probe election
+ * and the concurrency limit exact.
  */
 export function claimDelivery(
   db: Database,
   deliveryId: string,
   expectedCount: number,
-  { leaseMs, maxAttempts }: { leaseMs: number; maxAttempts: number },
+  {
+    leaseMs,
+    maxAttempts,
+    destinationLimit = DESTINATION_LIMIT,
+  }: { leaseMs: number; maxAttempts: number; destinationLimit?: number },
 ): Promise<Claim> {
   return db.transaction(
     async (tx): Promise<Claim> => {
-      const [claimed] = await tx
+      const [row] = await tx
+        .select()
+        .from(deliveries)
+        .where(isDue(deliveryId, expectedCount))
+        .for('update');
+      if (!row) return { kind: 'skipped' };
+
+      const locked = await lockCircuit(tx, row.destinationId);
+      const admitted = admission(locked);
+      if (admitted === 'refused') return { kind: 'skipped' };
+      // A probe is the only request a half-open circuit allows, so it needs no count.
+      if (admitted === 'normal' && (await leasesInUse(tx, row.destinationId)) >= destinationLimit) {
+        return { kind: 'skipped' };
+      }
+
+      // A probe that never reported does not use up the retry budget either.
+      const abandonedProbes = await abandonUnfinished(tx, deliveryId);
+      const budgetBase = row.attemptBudgetBase + abandonedProbes;
+
+      if (row.attemptCount - budgetBase >= maxAttempts) {
+        await tx
+          .update(deliveries)
+          .set({ ...markedDead, attemptBudgetBase: budgetBase })
+          .where(eq(deliveries.id, deliveryId));
+        return { kind: 'exhausted', destinationId: row.destinationId };
+      }
+
+      const attemptNumber = row.attemptCount + 1;
+      const isProbe = admitted === 'probe';
+      await tx
         .update(deliveries)
         .set({
-          attemptCount: sql`${deliveries.attemptCount} + 1`,
+          attemptCount: attemptNumber,
+          attemptBudgetBase: budgetBase,
           lockedUntil: fromNow(leaseMs),
           // So that the sweeper's due query skips leased deliveries.
           nextAttemptAt: fromNow(leaseMs),
         })
-        .where(and(isDue(deliveryId, expectedCount), lt(cycleAttempts, maxAttempts)))
-        .returning();
-
-      if (!claimed) {
-        const exhausted = await tx
-          .update(deliveries)
-          .set(markedDead)
-          .where(and(isDue(deliveryId, expectedCount), gte(cycleAttempts, maxAttempts)))
-          .returning({ id: deliveries.id });
-        if (exhausted.length === 0) return { kind: 'skipped' };
-        await abandonUnfinished(tx, deliveryId);
-        return { kind: 'exhausted' };
+        .where(eq(deliveries.id, deliveryId));
+      await tx.insert(deliveryAttempts).values({ deliveryId, attemptNumber, isProbe });
+      if (isProbe) {
+        await startProbe(tx, locked.circuit, { deliveryId, attemptNumber, leaseMs });
       }
-
-      await abandonUnfinished(tx, deliveryId);
-      await tx.insert(deliveryAttempts).values({ deliveryId, attemptNumber: claimed.attemptCount });
 
       const [details] = await tx
         .select({
@@ -145,20 +204,29 @@ export function claimDelivery(
         kind: 'claimed',
         delivery: {
           deliveryId,
-          attemptNumber: claimed.attemptCount,
-          cycleAttempt: claimed.attemptCount - claimed.attemptBudgetBase,
+          attemptNumber,
+          cycleAttempt: cycleAttempts({
+            attemptCount: attemptNumber,
+            attemptBudgetBase: budgetBase,
+          }),
+          isProbe,
           ...details,
         },
       };
     },
-    // The second of two concurrent claims relies on this level.
+    // Each statement must see what earlier lock holders committed.
     { isolationLevel: 'read committed' },
   );
 }
 
 const lockDelivery = (tx: Transaction, deliveryId: string) =>
   tx
-    .select({ id: deliveries.id, attemptBudgetBase: deliveries.attemptBudgetBase })
+    .select({
+      id: deliveries.id,
+      destinationId: deliveries.destinationId,
+      attemptCount: deliveries.attemptCount,
+      attemptBudgetBase: deliveries.attemptBudgetBase,
+    })
     .from(deliveries)
     .where(eq(deliveries.id, deliveryId))
     .for('update');
@@ -190,7 +258,10 @@ export function finishSuccess(
   result: AttemptResult,
 ): Promise<void> {
   return db.transaction(async (tx) => {
-    await lockDelivery(tx, deliveryId);
+    const [locked] = await lockDelivery(tx, deliveryId);
+    if (!locked) return;
+    // A success is evidence about the destination even when it arrives late.
+    await recordSuccess(tx, locked.destinationId);
     await tx
       .update(deliveries)
       .set({
@@ -223,62 +294,63 @@ export type FailureEffect =
   | { kind: 'stale' };
 
 /**
- * Records a failed attempt and releases the lease. The delivery is scheduled `delayMs`
- * from now, or marked dead if that was the last attempt. With `release`, the attempt
- * was interrupted: the delivery is made due now, and never marked dead here.
+ * Records a failed attempt, releases the lease and updates the destination's circuit.
+ * The delivery is scheduled `delayMs` from now, or marked dead if that was the last
+ * attempt. With `release`, the attempt was interrupted: the delivery is made due now,
+ * and never marked dead here.
+ *
+ * A probe that fails does not use up the retry budget, so that waiting for a broken
+ * destination cannot exhaust a delivery. The age limit is applied separately, by
+ * `expireOverdue`. A neutral answer closes the circuit and is an ordinary failed attempt.
  */
 export function finishFailure(
   db: Database,
   deliveryId: string,
   attemptNumber: number,
   result: AttemptResult,
-  next: { delayMs: number; maxAttempts: number } | 'release',
+  next: { delayMs: number; maxAttempts: number; retryAfterMs?: number | undefined } | 'release',
 ): Promise<FailureEffect> {
   return db.transaction(async (tx): Promise<FailureEffect> => {
     const [locked] = await lockDelivery(tx, deliveryId);
     if (!locked) return { kind: 'stale' };
-
-    const dead = next !== 'release' && attemptNumber - locked.attemptBudgetBase >= next.maxAttempts;
     const delayMs = next === 'release' ? 0 : next.delayMs;
+
     // The fence, part one: only an attempt that is still unfinished may report.
-    const reported = await tx
+    const [reported] = await tx
       .update(deliveryAttempts)
       .set(attemptValues(result))
       .where(and(thisAttempt(deliveryId, attemptNumber), isNull(deliveryAttempts.outcome)))
-      .returning({ id: deliveryAttempts.id });
-    if (reported.length === 0) return { kind: 'stale' };
+      .returning({ isProbe: deliveryAttempts.isProbe });
+    if (!reported) return { kind: 'stale' };
+
+    const evidence = evidenceOf(result.outcome, result.responseStatus);
+    const failedProbe = reported.isProbe && evidence !== 'neutral';
+    const budgetBase = locked.attemptBudgetBase + (failedProbe ? 1 : 0);
+
+    const exhausted =
+      next !== 'release' && !failedProbe && attemptNumber - budgetBase >= next.maxAttempts;
 
     // Part two: nothing newer has happened to the delivery. The attempt row above is
     // kept either way, as the record of what happened.
+    if (locked.attemptCount !== attemptNumber) return { kind: 'stale' };
     const applied = await tx
       .update(deliveries)
-      .set(dead ? markedDead : { nextAttemptAt: fromNow(delayMs), lockedUntil: null })
-      .where(
-        and(
-          eq(deliveries.id, deliveryId),
-          eq(deliveries.attemptCount, attemptNumber),
-          eq(deliveries.status, 'pending'),
-        ),
-      )
+      .set({
+        attemptBudgetBase: budgetBase,
+        ...(exhausted ? markedDead : { nextAttemptAt: fromNow(delayMs), lockedUntil: null }),
+      })
+      .where(and(eq(deliveries.id, deliveryId), eq(deliveries.status, 'pending')))
       .returning({ id: deliveries.id });
-
     if (applied.length === 0) return { kind: 'stale' };
-    return dead ? { kind: 'dead' } : { kind: 'retry', attemptCount: attemptNumber, delayMs };
-  });
-}
 
-/** Pending deliveries that are due and not leased, oldest first. */
-export function findDueDeliveries(db: Database, limit: number) {
-  return db
-    .select({ deliveryId: deliveries.id, attemptCount: deliveries.attemptCount })
-    .from(deliveries)
-    .where(
-      and(
-        eq(deliveries.status, 'pending'),
-        lte(deliveries.nextAttemptAt, sql`now()`),
-        or(isNull(deliveries.lockedUntil), lte(deliveries.lockedUntil, sql`now()`)),
-      ),
-    )
-    .orderBy(asc(deliveries.nextAttemptAt))
-    .limit(limit);
+    // Only a result that the fence accepted says anything about the destination.
+    await recordFailure(tx, locked.destinationId, {
+      deliveryId,
+      attemptNumber,
+      evidence,
+      retryAfterMs: next === 'release' ? undefined : next.retryAfterMs,
+    });
+
+    return exhausted ? { kind: 'dead' } : { kind: 'retry', attemptCount: attemptNumber, delayMs };
+  });
 }

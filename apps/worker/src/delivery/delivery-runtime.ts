@@ -81,9 +81,17 @@ export function startDeliveryRuntime(config: Config, options: RuntimeOptions = {
     logError('Worker', error);
   });
 
-  const sweeper = startSweeper(db, queue, config.sweepIntervalMs, (error) => {
-    logError('Sweeper', error);
-  });
+  const sweeper = startSweeper(
+    db,
+    queue,
+    config.sweepIntervalMs,
+    (error) => {
+      logError('Sweeper', error);
+    },
+    (count) => {
+      log(`Expired ${String(count)} deliveries that were pending too long`);
+    },
+  );
 
   async function shutDown(): Promise<void> {
     const sweeperStopped = sweeper.stop();

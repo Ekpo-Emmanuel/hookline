@@ -1,6 +1,6 @@
-import { deliveries, destinations } from '@hookline/db';
+import { deliveries, destinationCircuits, destinations } from '@hookline/db';
 import { verifyHooklineSignature } from '@hookline/shared/signatures';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Config } from '../config.js';
 import {
@@ -249,4 +249,109 @@ describe('several workers', () => {
     );
     expect(received.sort()).toEqual([...ids].sort());
   }, 60_000);
+});
+
+describe('one destination with a backlog', () => {
+  /** `count` due deliveries to one destination. */
+  async function backlog(count: number) {
+    const ids = [await newDelivery()];
+    const { destinationId } = await readDelivery(env.db, ids[0] ?? '');
+    for (let i = 1; i < count; i++) {
+      const id = await newDelivery();
+      await env.db.update(deliveries).set({ destinationId }).where(eq(deliveries.id, id));
+      ids.push(id);
+    }
+    return { destinationId, ids };
+  }
+
+  const allDelivered = async (ids: string[]) =>
+    (await Promise.all(ids.map(status))).every((s) => s === 'delivered');
+
+  it('drains without waiting for sweeps, never more than 5 at a time', async () => {
+    let inProgress = 0;
+    let most = 0;
+    env.receiver.respondWith((response) => {
+      most = Math.max(most, ++inProgress);
+      setTimeout(() => {
+        inProgress--;
+        response.writeHead(200).end();
+      }, 100);
+    });
+    const { ids } = await backlog(40);
+
+    // Only the sweep at startup runs, and it can offer just 5.
+    start(env.config(NO_SWEEP));
+    await until(() => allDelivered(ids), 25_000);
+
+    expect(most).toBeLessThanOrEqual(5);
+    expect(most).toBeGreaterThan(1);
+    expect(env.receiver.requests).toHaveLength(40);
+  }, 40_000);
+
+  it('opens the circuit, waits without using attempts, and delivers all after recovery', async () => {
+    let healthy = false;
+    env.receiver.respondWith((response) => response.writeHead(healthy ? 200 : 503).end());
+    const { destinationId, ids } = await backlog(20);
+    const config = env.config();
+    const first = start(config);
+    const circuit = async () => {
+      const [row] = await env.db
+        .select()
+        .from(destinationCircuits)
+        .where(eq(destinationCircuits.destinationId, destinationId));
+      return row;
+    };
+    await until(async () => (await circuit())?.state === 'open', 20_000);
+    await pause(700);
+    const sent = env.receiver.requests.length;
+    await pause(700);
+    expect(env.receiver.requests).toHaveLength(sent);
+    const used = await Promise.all(
+      ids.map(async (id) => (await readDelivery(env.db, id)).attemptCount),
+    );
+    // Only the attempts already out when it opened: at least 5 and at most 9.
+    const total = used.reduce((sum, n) => sum + n, 0);
+    expect(total).toBeGreaterThanOrEqual(5);
+    expect(total).toBeLessThanOrEqual(9);
+
+    // A restart and a wiped queue must not lose anything.
+    await first.stop();
+    await env.deleteQueueKeys(config.queuePrefix);
+    start(config);
+    healthy = true;
+    // Instead of waiting: the probe time and every backoff are over.
+    await env.db
+      .update(destinationCircuits)
+      .set({ nextProbeAt: sql`now()` })
+      .where(eq(destinationCircuits.destinationId, destinationId));
+    await env.db
+      .update(deliveries)
+      .set({ nextAttemptAt: sql`now()` })
+      .where(and(eq(deliveries.destinationId, destinationId), eq(deliveries.status, 'pending')));
+
+    await until(() => allDelivered(ids), 25_000);
+    expect((await circuit())?.state).toBe('closed');
+  }, 60_000);
+});
+
+describe('an overdue delivery', () => {
+  it('is expired by the sweeper of a real worker, and never sent', async () => {
+    const id = await newDelivery();
+    await env.db
+      .update(deliveries)
+      .set({ createdAt: new Date(Date.now() - 73 * 3_600_000) })
+      .where(eq(deliveries.id, id));
+    const messages: string[] = [];
+
+    start(env.config(), { log: (message) => messages.push(message) });
+    await until(async () => (await status(id)) === 'dead');
+    await pause(500);
+
+    expect(await readDelivery(env.db, id)).toMatchObject({
+      deadReason: 'expired',
+      attemptCount: 0,
+    });
+    expect(env.receiver.requests).toEqual([]);
+    expect(messages).toContain('Expired 1 deliveries that were pending too long');
+  });
 });

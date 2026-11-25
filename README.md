@@ -22,17 +22,37 @@ reached Hookline, will correctly ignore the replay. A receiver should record an 
 when its own processing succeeds, ideally in the same transaction, or a replay of work
 that failed would be skipped.
 
-### 72-hour expiry (planned, not built yet)
+### Circuit breaker and pause
 
-This policy arrives with the circuit breaker. **No delivery expires today.**
+Each destination has a circuit breaker. After 5 failures in a row it **opens**, and the
+destination's deliveries wait without using attempts. After a wait of 30 seconds,
+doubling to at most 10 minutes, one waiting delivery is sent as a **probe**. A success
+closes the circuit. An answer of 400, 413, 415 or 422 also closes it, because the
+destination is reachable and the problem may be that one payload.
 
-While a destination's circuit breaker is open, its deliveries wait without using
-attempts. One of them at a time is sent as a probe, and a failed probe does not use up
-its retry budget. So that deliveries cannot wait forever, if a probe fails more than
-**72 hours** after its delivery was created or last replayed, that delivery is marked
-dead with the reason `expired`. A paused destination's deliveries do not expire while
-it is paused, but an old one can expire at its first failed probe afterwards. An expired
-delivery can be replayed like any other dead one.
+`POST /destinations/:id/pause` stops new attempts; `/resume` lifts the pause and closes
+the circuit. At most 5 deliveries per destination are in progress at once.
+
+### 72-hour expiry
+
+**This is built and active.** A delivery that is still pending more than **72 hours**
+after it was created, or last replayed, is marked **dead** with the reason `expired`.
+It does not matter why it is pending: waiting behind an open circuit, waiting for a
+retry, or never attempted. A failed probe does not use up the 12-attempt retry budget,
+so this age limit is what stops deliveries to a broken destination from waiting forever.
+
+- The worker's sweeper applies it, every 5 seconds, to at most 500 deliveries per sweep
+  and worker, oldest first. A large backlog takes several sweeps.
+- An attempt that is in progress is allowed to finish. If it fails, a later sweep
+  expires the delivery.
+- **Paused destinations are skipped.** The clock keeps running during a pause.
+  **So if you resume after a delivery has passed 72 hours, the next sweep expires it, and
+  it will usually not be sent first.** Replay it from the dead-letter queue to send it.
+- **The same applies after an outage of Hookline itself.** If no worker runs for a long
+  time, deliveries that passed 72 hours meanwhile expire when a worker starts, even if
+  they were never attempted.
+- An expired delivery can be replayed like any other dead one, and the replay starts a
+  new 72 hours. A large expired backlog can be replayed in bulk, 1,000 at a time.
 
 ## Security limits: replay protection
 

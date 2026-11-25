@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { AdminGuard } from '../admin.guard.js';
-import { nameField, parseInput } from '../validation.js';
+import { nameField, parseInput, uuid } from '../validation.js';
 import { WorkspaceId } from '../workspace.js';
 import { DestinationsService } from './destinations.service.js';
 
@@ -15,6 +15,18 @@ export class DestinationsController {
   @Post()
   create(@WorkspaceId() workspaceId: string, @Body() body: unknown) {
     return this.destinationsService.create(workspaceId, parseInput(createDestination, body));
+  }
+
+  @Post(':id/pause')
+  @HttpCode(200)
+  pause(@WorkspaceId() workspaceId: string, @Param('id') id: string) {
+    return this.destinationsService.pause(workspaceId, parseInput(uuid, id));
+  }
+
+  @Post(':id/resume')
+  @HttpCode(200)
+  resume(@WorkspaceId() workspaceId: string, @Param('id') id: string) {
+    return this.destinationsService.resume(workspaceId, parseInput(uuid, id));
   }
 
   @Get()

@@ -74,4 +74,9 @@ replays to be safe.
   followed.
 - On `429` or `503`, a `Retry-After` header can delay the next attempt by up to 6 hours.
 - After 12 failed attempts, the delivery is marked dead. An operator can replay it.
+- If your endpoint keeps failing, Hookline pauses sending and then probes it with one
+  delivery at a time. Probes do not count toward the 12 attempts.
+- A delivery still undelivered 72 hours after it was created or last replayed is marked
+  dead. An operator can replay it.
+- Hookline sends you at most 5 deliveries at a time per destination.
 - Hookline stores the first 2 KiB of your response body. Do not put secrets in it.

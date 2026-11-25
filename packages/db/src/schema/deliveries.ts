@@ -67,9 +67,10 @@ export const deliveries = pgTable(
       sql`${table.attemptBudgetBase} >= 0 AND ${table.attemptBudgetBase} <= ${table.attemptCount}`,
     ),
     check('deliveries_replay_count_not_negative', sql`${table.replayCount} >= 0`),
-    // What the sweeper scans.
-    index('deliveries_due_index')
-      .on(table.nextAttemptAt)
+    // The sweeper takes each destination's due deliveries separately, and claims count
+    // one destination's leases. A leased delivery has next_attempt_at in the future.
+    index('deliveries_pending_destination_due_index')
+      .on(table.destinationId, table.nextAttemptAt)
       .where(sql`${table.status} = 'pending'`),
     // The indexes below were each added for a read query that measured over 50 ms on
     // 600,000 rows. Every one adds to the cost of writing a delivery.
