@@ -97,7 +97,7 @@ describe('the expiry pass', () => {
     expect(await status(id)).toBe(expected);
   });
 
-  it('skips a paused destination, and expires it on the first pass after resume', async () => {
+  it('skips a paused destination', async () => {
     const paused = await delivery();
     await setCircuit(paused, { pausedAt: new Date() });
     const other = await delivery();
@@ -105,10 +105,28 @@ describe('the expiry pass', () => {
     expect(await expireOverdue(db)).toBe(1);
     expect(await status(other)).toBe('dead');
     expect(await status(paused)).toBe('pending');
+  });
 
-    await setCircuit(paused, { pausedAt: null });
-    expect(await expireOverdue(db)).toBe(1);
-    expect(await status(paused)).toBe('dead');
+  it.each([
+    [71, 'pending'],
+    [73, 'dead'],
+  ])('counts from the lifting of a pause, %i hours ago: %s', async (hours, expected) => {
+    const id = await delivery({ createdAt: hoursAgo(500) });
+    await setCircuit(id, { resumedAt: hoursAgo(hours) });
+
+    await expireOverdue(db);
+
+    expect(await status(id)).toBe(expected);
+  });
+
+  it.each([
+    ['a replay after the resume', { replayedAt: hoursAgo(1) }, hoursAgo(100)],
+    ['a resume after the replay', { replayedAt: hoursAgo(100) }, hoursAgo(1)],
+  ])('counts from whichever is later: %s', async (_name, values, resumedAt) => {
+    const id = await delivery({ createdAt: hoursAgo(500), ...values });
+    await setCircuit(id, { resumedAt });
+
+    expect(await expireOverdue(db)).toBe(0);
   });
 
   it('leaves delivered and already dead deliveries alone', async () => {

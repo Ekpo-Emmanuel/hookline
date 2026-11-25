@@ -1,7 +1,8 @@
 /**
- * Marks pending deliveries dead once they are past the age limit, counted from creation
- * or the latest replay. It depends on no attempt: a delivery expires however it has been
- * waiting. A paused destination's deliveries are left alone.
+ * Marks pending deliveries dead once they are past the age limit, counted from the latest
+ * of creation, replay and the lifting of their destination's pause. It depends on no
+ * attempt: a delivery expires however it has been waiting. A paused destination's
+ * deliveries are left alone.
  */
 import { type Database, deliveryAttempts } from '@hookline/db';
 import { and, inArray, isNull, sql } from 'drizzle-orm';
@@ -31,6 +32,7 @@ export function expireOverdue(db: Database, limit = EXPIRY_BATCH_SIZE): Promise<
             AND coalesce(d.replayed_at, d.created_at) < ${cutoff}
             AND (d.locked_until IS NULL OR d.locked_until <= now())
             AND c.paused_at IS NULL
+            AND (c.resumed_at IS NULL OR c.resumed_at < ${cutoff})
           ORDER BY d.created_at, d.id
           LIMIT ${limit}::int
           FOR UPDATE OF d SKIP LOCKED

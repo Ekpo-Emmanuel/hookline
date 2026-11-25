@@ -1,0 +1,1 @@
+ALTER TABLE "destination_circuits" ADD COLUMN "resumed_at" timestamp with time zone;

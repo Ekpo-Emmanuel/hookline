@@ -57,6 +57,13 @@
       "when": 1795596505094,
       "tag": "0007_destination_circuit_rows",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795627737423,
+      "tag": "0008_destination_resumed_at",
+      "breakpoints": true
     }
   ]
 }

@@ -43,6 +43,8 @@ export const destinationCircuits = pgTable(
     probeExpiresAt: timestamptz(),
     /** Manual pause. It overrides every state. */
     pausedAt: timestamptz(),
+    /** When a pause was last lifted. The age limit of pending deliveries restarts there. */
+    resumedAt: timestamptz(),
   },
   (table) => [
     check(

@@ -7,7 +7,7 @@ export const FAILURE_THRESHOLD = 5;
 export const FAILURE_GAP_MS = 10 * 60 * 1000;
 export const BASE_COOLDOWN_MS = 30 * 1000;
 export const MAX_COOLDOWN_MS = 10 * 60 * 1000;
-/** A pending delivery this old, counted from creation or the latest replay, expires. */
+/** A pending delivery this old, counted from creation, replay or resume, expires. */
 export const EXPIRY_MS = 72 * 60 * 60 * 1000;
 /** Deliveries to one destination that may be in progress at once. */
 export const DESTINATION_LIMIT = 5;
