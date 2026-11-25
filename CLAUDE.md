@@ -88,6 +88,17 @@ destinations.
   characters, constant-time compare).
 - **Logging:** never log ingest URLs (they contain the token) or raw database errors
   (Drizzle's message includes query parameters).
+- **Management API:** `POST`/`GET` on `/sources`, `/destinations`, `/routes`, plus
+  `PUT /sources/:id/signing-secret` and `DELETE /routes/:id`. Everything uses the default
+  workspace, and requests cannot name one. Responses never include stored secrets,
+  ciphertext or token hashes. A destination's generated secret is returned once.
+- **Ingest tokens** are 32 random bytes, stored as SHA-256. Ingest URLs are built from
+  `PUBLIC_BASE_URL`, never from the `Host` header. No token recovery or rotation yet.
+- **Destination URL check at creation:** `https` only, unless `NODE_ENV` is exactly
+  `development`. Private and reserved IP literals, local hostnames and embedded
+  credentials are rejected in every environment. **This is not SSRF protection:** it
+  resolves no DNS. Phase 2 must check resolved addresses at delivery time, and needs an
+  explicit opt-in to deliver to a local test receiver.
 - **Raw body** is stored as `bytea`, byte for byte. Never re-serialize it.
 - **Ingest tokens** are stored only as hashes. The full URL is shown once, at creation.
 - **Queue:** the BullMQ `jobId` is the delivery ID, so duplicate enqueues collapse.

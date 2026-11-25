@@ -1,13 +1,19 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
-import { createDatabase } from './client.js';
+import { createDatabase, type Database } from './client.js';
 import { runMigrations } from './run-migrations.js';
+
+export interface TestDatabase {
+  db: Database;
+  url: string;
+  drop: () => Promise<void>;
+}
 
 /**
  * Creates a migrated throwaway database on the server in DATABASE_URL, so that
  * tests never touch development data. It fails, rather than skips, without Postgres.
  */
-export async function createTestDatabase() {
+export async function createTestDatabase(): Promise<TestDatabase> {
   const adminUrl = process.env['DATABASE_URL'];
   if (!adminUrl) {
     throw new Error('DATABASE_URL is not set. Copy .env.example to .env.');
