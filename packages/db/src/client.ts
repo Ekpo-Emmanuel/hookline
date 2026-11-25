@@ -6,8 +6,11 @@ import * as schema from './schema/index.js';
 export type Database = NodePgDatabase<typeof schema>;
 
 /** Column names are snake_case in Postgres and camelCase in TypeScript. */
-export function createDatabase(connectionString: string): { db: Database; pool: pg.Pool } {
-  const pool = new pg.Pool({ connectionString });
+export function createDatabase(
+  connectionString: string,
+  { max = 10 }: { max?: number } = {},
+): { db: Database; pool: pg.Pool } {
+  const pool = new pg.Pool({ connectionString, max });
   const db = drizzle({ client: pool, schema, casing: 'snake_case' });
   return { db, pool };
 }

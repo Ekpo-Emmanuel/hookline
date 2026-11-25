@@ -214,3 +214,18 @@ describe('routes', () => {
     expect((await app.admin('DELETE', '/routes/1')).status).toBe(400);
   });
 });
+
+describe('delivery-loop protection', () => {
+  it("rejects a destination on Hookline's own host and stores nothing", async () => {
+    const before = await app.db.select().from(destinations);
+
+    const response = await app.admin('POST', '/destinations', {
+      name: 'loop',
+      url: `${app.config.publicBaseUrl}/i/some-token`,
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.text).toContain('Hookline itself');
+    expect(await app.db.select().from(destinations)).toHaveLength(before.length);
+  });
+});

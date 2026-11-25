@@ -16,6 +16,7 @@ Docker Compose locally, AWS later. pnpm workspaces monorepo.
 | `apps/api`        | NestJS: ingestion and management API |
 | `apps/worker`     | NestJS: BullMQ delivery workers      |
 | `apps/web`        | Next.js dashboard (Phase 4)          |
+| `packages/queue`  | The BullMQ delivery queue            |
 | `packages/db`     | Drizzle schema, client, migrations   |
 | `packages/shared` | Types and signature helpers          |
 | `packages/sdk`    | SDK (Phase 6)                        |
@@ -55,9 +56,39 @@ destinations.
   migration (`DEFAULT_WORKSPACE_ID`). API keys and per-tenant limits wait for Phase 5.
   `routes` carries `workspace_id` and enforces in the database that it links rows of
   one workspace.
+- **Attempts:** `delivery_attempts` has one row per claim, with a null outcome while it
+  runs. Nothing deletes rows in Phase 2.
+- **Retries:** 12 attempts. Delay after failure n is min(6 h, 10 s x 4^(n-1)) with
+  equal jitter (half fixed, half random): 16.9 to 33.8 hours in total. `Retry-After`
+  on 429 or 503 (seconds or HTTP date) can only lengthen a delay, capped at 6 h.
+- **Success is 2xx only.** Every other result is retried, including all 4xx.
+  Redirects are never followed.
+- **Outbound requests:** the stored raw bytes, unchanged. `X-Hookline-Signature` is
+  `v1=` HMAC-SHA256 over `<timestamp>.<deliveryId>.<body>`. Forwarded, unsigned:
+  `Content-Type` and the `X-GitHub-*` event, delivery and hook ID headers. Provider
+  signatures are not forwarded. Receiver rules: `docs/receiving-webhooks.md`.
+- **SSRF at delivery (`safePost`)** is the only way to send to a destination. Each
+  attempt rechecks the URL, resolves with the system resolver (`dns.lookup`), rejects
+  the destination if **any** address is blocked, and connects only to the checked
+  addresses. IP literals are checked separately, because Node skips `lookup` for them.
+  `node:http` with `agent: false`: no redirects, no environment proxy, no pooled
+  connections. Any public port is allowed. A timed-out `dns.lookup` still occupies a
+  libuv thread until it ends.
+- **Limits per attempt:** one 15 s deadline from DNS to response body; at most 16 KiB
+  of the response is read and 2 KiB stored. The status decides the result.
 - **Delivery states:** `pending`, `delivered`, `dead`. A failed attempt leaves the
-  delivery `pending` with a later `next_attempt_at`. A worker claims a delivery by
-  setting `locked_until`, so the claim of a crashed worker expires.
+  delivery `pending` with a later `next_attempt_at`.
+- **Claiming** is one `UPDATE ... RETURNING` that also inserts the attempt row, in one
+  transaction. `attempt_count` counts attempts **started**: it goes up at the claim and
+  **never down**. The claim sets `locked_until` and `next_attempt_at` to now plus the
+  lease (60 s; at least twice the timeout; never renewed). So the claim of a crashed
+  worker expires, and the next claim marks its attempt `abandoned`.
+- **Fencing:** a failure applies only while `attempt_count` is the worker's own. A
+  success applies even after the lease is lost, because the destination accepted it.
+  If the 12th attempt never reports back, the next claim marks the delivery `dead`.
+  Transactions lock the delivery row before attempt rows.
+- **For Phase 3:** replay must not reset `attempt_count`; it needs its own column that
+  grants a new attempt budget. A circuit breaker belongs in the claim step.
 - A pending delivery always has `next_attempt_at`. New deliveries use `now()`, so the
   sweeper recovers them if enqueueing fails after commit.
 - **The guarantee is at-least-once.** A worker can crash after the destination accepts
@@ -74,7 +105,7 @@ destinations.
   row ID is taken from Postgres (`uuidv7()`) before the insert. The key is
   `SECRET_ENCRYPTION_KEY` (32 bytes, base64). Key rotation would be a new version.
 - **Node-only code in `packages/shared`** is exported from subpaths
-  (`@hookline/shared/secrets`, `@hookline/shared/signatures`), never from the root.
+  (`@hookline/shared/secrets`, `/signatures`, `/destinations`), never from the root.
 - **Signature verifiers** are pure functions over the raw bytes, with constant-time
   comparison. Stripe: 300-second tolerance in **both** directions (the server clock must
   be accurate), any matching `v1` value is accepted. GitHub: `X-Hub-Signature-256` only.
@@ -94,11 +125,18 @@ destinations.
   ciphertext or token hashes. A destination's generated secret is returned once.
 - **Ingest tokens** are 32 random bytes, stored as SHA-256. Ingest URLs are built from
   `PUBLIC_BASE_URL`, never from the `Host` header. No token recovery or rotation yet.
-- **Destination URL check at creation:** `https` only, unless `NODE_ENV` is exactly
-  `development`. Private and reserved IP literals, local hostnames and embedded
-  credentials are rejected in every environment. **This is not SSRF protection:** it
-  resolves no DNS. Phase 2 must check resolved addresses at delivery time, and needs an
-  explicit opt-in to deliver to a local test receiver.
+- **Destination URL rules** (`@hookline/shared/destinations`, used at creation and at
+  delivery): `https` only unless `NODE_ENV` is exactly `development`; private and
+  reserved IP literals, local hostnames and embedded credentials are rejected. **The
+  URL check alone is not SSRF protection:** it resolves no DNS.
+- **Delivery-loop protection:** a destination whose hostname equals that of
+  `PUBLIC_BASE_URL` is rejected, whatever the port. Other names or addresses of
+  Hookline's host are not detected.
+- **Local test receivers:** `DELIVERY_ALLOWED_PRIVATE_TARGETS` lists exact loopback
+  `ip:port` pairs. The API and worker refuse to start if it is set unless `NODE_ENV` is
+  `development` or `test`. A listed target must be written in the URL as that IP
+  literal, may use http, and may share Hookline's hostname only on a different port.
+  Addresses that come from DNS never get this exception.
 - **Ingest responses:** unknown token 404; no secret or bad signature 401; signed but
   no event ID or type 400; new and duplicate events both 200 (`duplicate: true`);
   database failure 5xx. An event with no routes is still stored. A redelivery never
@@ -108,16 +146,27 @@ destinations.
 - **Stored event headers:** all except `authorization`, `proxy-authorization`, `cookie`.
 - **Raw body** is stored as `bytea`, byte for byte. Never re-serialize it.
 - **Ingest tokens** are stored only as hashes. The full URL is shown once, at creation.
-- **Queue:** the BullMQ `jobId` is the delivery ID, so duplicate enqueues collapse.
-  BullMQ ignores an add while a job with that ID exists in any state, including
-  completed and failed. So jobs must use `removeOnComplete: true` and
-  `removeOnFail: true`, or retries and replay are silently dropped. An add made while
-  the job is still active is also ignored, so a worker cannot schedule the next attempt
-  under the same ID from inside the running job. Postgres decides what is due, not
-  BullMQ job state or BullMQ retries.
+- **Queue** (`packages/queue`, separate from `shared` so that the web app and SDK do not
+  get BullMQ): the `jobId` is `<deliveryId>_<attemptCount>`. BullMQ rejects `:` in
+  custom IDs. It ignores an add while a job with that ID exists in any state, so
+  duplicate enqueues collapse, jobs use `removeOnComplete` and `removeOnFail`, and a
+  running job can add only the **next** ID. BullMQ retries are off. Postgres decides
+  what is due.
+- **Enqueueing never blocks:** `queue.add` stays pending while Redis is unreachable, so
+  it is skipped unless the connection is ready, and abandoned after 250 ms.
+- **Scheduling:** after a failure commits, the worker adds the next ID with the
+  remaining delay plus 500 ms. The **sweeper** (in every worker, every 5 s, 500 oldest
+  due rows) covers lost adds, a wiped Redis and crashed workers.
+- **Ingest** enqueues after its commit, in parallel, and answers 200 even if that fails.
+- **Worker:** 20 concurrent jobs and up to 20 database connections.
 
 ## Known limits
 
+- **No per-destination concurrency limit.** One slow destination can occupy all of the
+  worker's 20 job slots. To be handled in Phase 3 with the circuit breaker.
+- **Sweeper fairness:** each sweep takes the 500 oldest due deliveries, so a large
+  backlog for one destination delays others.
+- **No real `SIGTERM` on Windows.** The signal test runs on Linux only.
 - **Cross-workspace deliveries:** `routes` cannot link rows of different workspaces,
   and ingest creates deliveries only from routes. Nothing in `deliveries` itself stops a
   manual insert that pairs an event and a destination from different workspaces.
@@ -135,7 +184,7 @@ destinations.
 | ----- | ----------------------------------------------------------- |
 | 0     | Setup (done)                                                |
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
-| 2     | Deliver: worker, backoff, sweeper (**next**)                |
+| 2     | Deliver: worker, backoff, sweeper (**current**)             |
 | 3     | Recover: dead-letter queue, replay, circuit breaker         |
 | 4     | Dashboard                                                   |
 | 5     | Multi-tenancy                                               |
@@ -157,14 +206,18 @@ Every item must be done before Hookline is reachable from the public internet.
   `Content-Length` exceeds the limit, but no test pins that down. A request without
   `Content-Length` is only cut off while it is being read. Doing the lookup first
   changes the current "size check runs before the token lookup" behavior.
-- [ ] **SSRF protection at delivery time:** resolve DNS and block private and reserved
-  IP addresses. The check at destination creation resolves nothing. This is also
-  required before the Phase 2 worker sends its first request, deployed or not.
+- [x] **SSRF protection at delivery time:** done in Phase 2 (`safePost`): DNS is
+  resolved and every address checked on each attempt, and the connection is pinned to
+  what was checked. Not covered: other names or addresses of Hookline's own host, and
+  restricting destination ports.
 - [ ] **Unresolved `esbuild` audit advisory** (moderate,
   [GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99)), reached
   through the `drizzle-kit` development dependency
   (`@esbuild-kit/esm-loader`). It concerns esbuild's development server, which the
   project's scripts do not start. Upgrade, override or accept it explicitly.
+
+- [ ] **Retention for `delivery_attempts`.** The table grows without limit, and
+  response snippets may contain sensitive data.
 
 ## Commands
 
@@ -175,8 +228,9 @@ cp .env.example .env
 docker compose up -d --wait
 pnpm install
 pnpm db:migrate
-pnpm test            # builds first; needs Postgres; uses throwaway databases
+pnpm test            # builds first; needs Postgres and Redis; throwaway databases and keys
 pnpm dev:api         # needs the API variables in .env, see .env.example
+pnpm dev:worker      # also needs REDIS_URL
 pnpm typecheck       # also the build
 pnpm lint
 pnpm format:check
@@ -187,6 +241,7 @@ pnpm db:generate     # after a schema change
 
 - Strict TypeScript, ESM everywhere (`NodeNext`; relative imports end in `.js`).
 - TypeScript stays on 6.0 until `typescript-eslint` supports 7.
-- Tests use Vitest. Database tests run against real Postgres, not mocks.
+- Tests use Vitest. Database and queue tests run against real Postgres and Redis, not
+  mocks.
 - Never edit an applied migration. Add a new one.
 - Small, reviewable commits.

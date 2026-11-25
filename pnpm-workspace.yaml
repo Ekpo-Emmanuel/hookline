@@ -6,3 +6,5 @@ packages:
 allowBuilds:
   '@swc/core': true
   esbuild: true
+  # An optional native speed-up for BullMQ's serializer. Not needed.
+  msgpackr-extract: false

@@ -3,7 +3,15 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_WORKSPACE_ID } from './default-workspace.js';
 import { runMigrations } from './run-migrations.js';
-import { deliveries, destinations, events, routes, sources, workspaces } from './schema/index.js';
+import {
+  deliveries,
+  deliveryAttempts,
+  destinations,
+  events,
+  routes,
+  sources,
+  workspaces,
+} from './schema/index.js';
 import { createTestDatabase } from './test-database.js';
 
 let testDatabase: Awaited<ReturnType<typeof createTestDatabase>>;
@@ -283,5 +291,64 @@ describe('deliveries', () => {
     await expect(
       db.insert(deliveries).values({ ...target, attemptCount: -1 }),
     ).rejects.toMatchObject(violates('deliveries_attempt_count_not_negative'));
+  });
+});
+
+describe('delivery attempts', () => {
+  async function createDelivery() {
+    return one(
+      await db
+        .insert(deliveries)
+        .values(await createDeliveryTarget())
+        .returning(),
+    ).id;
+  }
+
+  it('start with no outcome', async () => {
+    const deliveryId = await createDelivery();
+
+    const attempt = one(
+      await db.insert(deliveryAttempts).values({ deliveryId, attemptNumber: 1 }).returning(),
+    );
+
+    expect(attempt).toMatchObject({ outcome: null, finishedAt: null });
+  });
+
+  it('are unique per delivery and attempt number', async () => {
+    const deliveryId = await createDelivery();
+    await db.insert(deliveryAttempts).values({ deliveryId, attemptNumber: 1 });
+
+    await expect(
+      db.insert(deliveryAttempts).values({ deliveryId, attemptNumber: 1 }),
+    ).rejects.toMatchObject(violates('delivery_attempts_delivery_id_attempt_number_unique'));
+  });
+
+  it.each([
+    ['an outcome without a finish time', { outcome: 'success' as const }],
+    ['a finish time without an outcome', { finishedAt: new Date() }],
+  ])('cannot have %s', async (_name, values) => {
+    const deliveryId = await createDelivery();
+
+    await expect(
+      db.insert(deliveryAttempts).values({ deliveryId, attemptNumber: 1, ...values }),
+    ).rejects.toMatchObject(violates('delivery_attempts_outcome_matches_finished_at'));
+  });
+
+  it('limit the response snippet', async () => {
+    const deliveryId = await createDelivery();
+
+    await expect(
+      db
+        .insert(deliveryAttempts)
+        .values({ deliveryId, attemptNumber: 1, responseSnippet: 'a'.repeat(2049) }),
+    ).rejects.toMatchObject(violates('delivery_attempts_response_snippet_length'));
+  });
+
+  it('are numbered from 1', async () => {
+    const deliveryId = await createDelivery();
+
+    await expect(
+      db.insert(deliveryAttempts).values({ deliveryId, attemptNumber: 0 }),
+    ).rejects.toMatchObject(violates('delivery_attempts_attempt_number_positive'));
   });
 });
