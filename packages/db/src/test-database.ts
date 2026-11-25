@@ -26,7 +26,19 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   url.pathname = `/${name}`;
   const { db, pool } = createDatabase(url.toString());
 
+  // pool.end() can resolve before every connection has closed. The forced drop then
+  // terminates a straggler, which reports it as an error with nothing else listening.
+  // Only that is ignored, and only once the drop has started.
+  let dropping = false;
+  pool.on('connect', (client) => {
+    client.on('error', (error) => {
+      const terminated = 'code' in error && error.code === '57P01';
+      if (!(dropping && terminated)) throw error;
+    });
+  });
+
   const drop = async () => {
+    dropping = true;
     await pool.end();
     await runAsAdmin(adminUrl, `DROP DATABASE ${name} WITH (FORCE)`);
   };

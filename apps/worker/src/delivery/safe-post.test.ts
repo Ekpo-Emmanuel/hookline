@@ -363,5 +363,5 @@ describe('environment proxy', () => {
     expect(proxy.requests.map((request) => request.path)).toEqual([
       'http://control.example.test/control',
     ]);
-  }, 20_000);
+  });
 });

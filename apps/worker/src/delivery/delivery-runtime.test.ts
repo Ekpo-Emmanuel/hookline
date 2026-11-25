@@ -143,7 +143,7 @@ describe('delivering', () => {
     expect(
       new Set(env.receiver.requests.map((request) => request.headers['x-hookline-delivery-id'])),
     ).toEqual(new Set([id]));
-  }, 20_000);
+  });
 
   it('stops after the twelfth failed attempt', async () => {
     const id = await newDelivery();
@@ -213,7 +213,7 @@ describe('the sweeper', () => {
 
     await until(async () => (await status(id)) === 'delivered', 15_000);
     expect(env.receiver.requests).toHaveLength(2);
-  }, 20_000);
+  });
 });
 
 describe('several workers', () => {
@@ -238,5 +238,5 @@ describe('several workers', () => {
       (request) => request.headers['x-hookline-delivery-id'],
     );
     expect(received.sort()).toEqual([...ids].sort());
-  }, 20_000);
+  });
 });

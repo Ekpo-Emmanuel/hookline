@@ -13,7 +13,9 @@ import { createDelivery, readAttempts, readDelivery } from './testing/fixtures.j
 import { createWorkerEnvironment, pause, until } from './testing/worker-env.js';
 
 const workerEntry = fileURLToPath(new URL('../dist/main.js', import.meta.url));
-const FAST = { DELIVERY_TIMEOUT_MS: '2000', DELIVERY_LEASE_MS: '4000', SWEEP_INTERVAL_MS: '100' };
+const FAST = { DELIVERY_TIMEOUT_MS: '5000', DELIVERY_LEASE_MS: '10000', SWEEP_INTERVAL_MS: '100' };
+/** A new worker process took almost 10 seconds to start during a full test run. */
+const PROCESS_START_MS = 40_000;
 
 let env: Awaited<ReturnType<typeof createWorkerEnvironment>>;
 const processes: ChildProcess[] = [];
@@ -56,7 +58,7 @@ function holdFirstRequest() {
     }
   });
   return {
-    arrived: () => until(() => env.receiver.requests.length === 1),
+    arrived: (timeoutMs?: number) => until(() => env.receiver.requests.length === 1, timeoutMs),
     release: () => {
       release();
     },
@@ -100,7 +102,7 @@ describe('a worker killed mid-delivery', () => {
     const held = holdFirstRequest();
     const id = await newDelivery();
     const first = startWorkerProcess(FAST);
-    await held.arrived();
+    await held.arrived(PROCESS_START_MS);
 
     // No chance to clean up, as in a crash.
     await kill(first.child);
@@ -109,7 +111,7 @@ describe('a worker killed mid-delivery', () => {
 
     // The same queue, so the dead worker's job is still in Redis.
     startWorkerProcess(first.environment);
-    await until(async () => (await status(id)) === 'delivered', 20_000);
+    await until(async () => (await status(id)) === 'delivered', PROCESS_START_MS);
 
     expect(sentIds()).toEqual([id, id]);
     const attempts = await readAttempts(env.db, id);
@@ -119,8 +121,8 @@ describe('a worker killed mid-delivery', () => {
     ]);
     // Not before the dead worker's lease expired.
     const gap = (attempts[1]?.startedAt.getTime() ?? 0) - (attempts[0]?.startedAt.getTime() ?? 0);
-    expect(gap).toBeGreaterThanOrEqual(4000);
-  }, 40_000);
+    expect(gap).toBeGreaterThanOrEqual(10_000);
+  }, 120_000);
 });
 
 describe('shutting down', () => {
@@ -184,7 +186,7 @@ describe('shutting down', () => {
       const held = holdFirstRequest();
       const id = await newDelivery();
       const worker = startWorkerProcess({ DELIVERY_TIMEOUT_MS: '10000' });
-      await held.arrived();
+      await held.arrived(PROCESS_START_MS);
       const exited = new Promise((resolve) => worker.child.once('exit', resolve));
 
       worker.child.kill('SIGTERM');
@@ -197,6 +199,6 @@ describe('shutting down', () => {
       expect(worker.child.signalCode ?? worker.child.exitCode).toBe('SIGTERM');
       expect(await status(id)).toBe('delivered');
     },
-    30_000,
+    90_000,
   );
 });

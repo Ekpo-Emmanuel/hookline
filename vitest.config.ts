@@ -25,5 +25,9 @@ export default defineConfig({
   oxc: false,
   test: {
     include: ['{apps,packages}/*/src/**/*.test.ts'],
+    // Many tests create a database and start the application. With every file running
+    // in parallel, that can take well over the default 5 seconds.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });
