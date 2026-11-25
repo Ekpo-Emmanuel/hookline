@@ -32,7 +32,7 @@ export async function createTestDatabase() {
     throw error;
   }
 
-  return { db, drop };
+  return { db, url: url.toString(), drop };
 }
 
 async function runAsAdmin(connectionString: string, statement: string): Promise<void> {
