@@ -15,7 +15,7 @@ Docker Compose locally, AWS later. pnpm workspaces monorepo.
 | ----------------- | ------------------------------------ |
 | `apps/api`        | NestJS: ingestion and management API |
 | `apps/worker`     | NestJS: BullMQ delivery workers      |
-| `apps/web`        | Next.js dashboard (Phase 4)          |
+| `apps/web`        | Next.js dashboard                    |
 | `packages/queue`  | The BullMQ delivery queue            |
 | `packages/db`     | Drizzle schema, client, migrations   |
 | `packages/shared` | Types and signature helpers          |
@@ -222,6 +222,64 @@ destinations.
 - **Ingest** enqueues after its commit, in parallel, and answers 200 even if that fails.
 - **Worker:** 20 concurrent jobs and up to 20 database connections.
 
+## Dashboard decisions (Phase 4)
+
+- **Delivery in three PRs**, each merged before the next starts: **4a** setup, tooling,
+  supply-chain setting, login and layout; **4b** read pages; **4c** actions and
+  Playwright tests, which run **axe-core** on the main pages and fail on CSP
+  violations.
+- **Design system:** shadcn preset `b1ZzraCbA` (`base-mira`: Base UI, neutral with
+  blue, Tabler icons, Geist from the `geist` package). **Light by default**, with a
+  toggle to dark; the system setting is not followed. Add components only when needed:
+  `pnpm dlx shadcn@4.23.0 add <name> --cwd apps/web`, and review the diff, because the
+  lockfile does not pin component source. On Windows this needs
+  `pnpm --config.node-linker=hoisted dlx`.
+- **Never run `shadcn init --template`.** It creates a nested workspace with its own
+  lockfile and its own pre-approved install scripts. The `shadcn` package was ejected:
+  its CSS is in `app/globals.css` and it is not a dependency.
+- **Only the Next.js server calls the API** (Server Components and Server Actions).
+  `ADMIN_API_KEY` never reaches the browser, and the API needs no CORS. No API changes,
+  copied columns or new indexes are planned for the dashboard.
+- **API types** (4b): response schemas in `@hookline/shared/api`, which the dashboard
+  validates against and API tests check. The dashboard imports no database code.
+- **Login:** one shared `DASHBOARD_PASSWORD` (16 characters or more) and a cookie
+  signed with `DASHBOARD_SESSION_SECRET`: `HttpOnly`, `SameSite=Strict`, 12 hours,
+  `Secure` and `__Host-` except under `next dev`.
+- **Every page and every Server Action calls `requireSession`.** A layout or the proxy
+  protects neither. The proxy only redirects GET and HEAD as a convenience. A test
+  reads each page's source for the call; actions need their own tests.
+- **Security headers** come from `proxy.ts`: a nonce-based CSP (set on the request too,
+  where Next.js reads the nonce), no framing, `nosniff`, `no-store`, and
+  `Referrer-Policy: same-origin`. Not `no-referrer`, which by the Fetch standard also
+  makes a form posted without JavaScript send `Origin: null`, and Server Actions check
+  `Origin`. `style-src-attr 'unsafe-inline'` is needed by the UI components.
+- **Nothing may create a script or style element in the browser with a nonce.** After a
+  client navigation, React holds the new request's nonce while the document's policy
+  keeps the first one. This is why `next-themes` has no `disableTransitionOnChange`.
+- **Next.js 16.4.6 ships no CSP guide** in its bundled docs. The nonce handling was
+  checked in its source and against the online guide.
+- **Pages (4b, 4c):** overview (counts of deliveries *created* in 24 h, not a backlog),
+  events, deliveries (the dead-letter queue is a filter), destinations, sources,
+  routes. No charts, edits, deletes of sources or destinations, secret rotation or
+  event replay. Filters and cursors live in the URL, with no totals. The newest page
+  refreshes every 5 s while it shows pending deliveries, the overview every 30 s, and
+  neither while hidden.
+- **Untrusted data** (payloads, headers, response snippets) is shown as text only, with
+  no automatic links. Signature headers are hidden until clicked. At most 256 KiB of a
+  body is shown, cut on the server.
+- **One-time secrets** (ingest URL, destination secret) appear only in the action's
+  result: never in URLs, cookies, browser storage or logs.
+- **Actions:** single replay sends `expectedAttemptCount`; bulk replay shows a dry run
+  and reuses its `deadBefore`; pause, resume and route deletion ask first.
+- **Local:** port 3001 on `127.0.0.1`. `apps/web/scripts/next.mjs` gives the dashboard
+  only its own variables from `.env`.
+- **Tooling:** the web app extends the shared TypeScript base with bundler resolution,
+  so its imports use `@/` or extensionless paths. ESLint adds the Next.js and React
+  hooks plugins, not `eslint-config-next` (no ESLint 10 support in some of what it
+  brings), so there is **no accessibility lint**.
+- **`minimumReleaseAge: 1440`** is set explicitly, which makes pnpm refuse newer
+  versions instead of adding an exclusion.
+
 ## Known limits
 
 - **One limit for all destinations:** 5 in progress, not configurable per destination.
@@ -261,7 +319,7 @@ destinations.
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
 | 3     | Recover: 3a replay, reads; 3b breaker (done)                |
-| 4     | Dashboard                                                   |
+| 4     | Dashboard: 4a login (**current**); 4b reads; 4c actions |
 | 5     | Multi-tenancy                                               |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
 
@@ -274,6 +332,11 @@ in place before anything writes a secret.
 Every item must be done before Hookline is reachable from the public internet.
 
 - [ ] **Ingest rate limiting.** `POST /i/:token` has none.
+- [ ] **Dashboard login rate limiting.** Password guesses are not limited.
+- [ ] **Dashboard deployment.** It is set up for loopback only. A deployment needs HTTPS
+  (the session cookie is `Secure`), HSTS and a decision on sessions: there is one shared
+  user, signing out does not revoke a copied cookie before its 12 hours end, and only
+  changing `DASHBOARD_SESSION_SECRET` ends all sessions. Changing the password ends none.
 - [ ] **Expiry scan cost with an old backlog.** Each sweep of each worker scans past
   overdue deliveries that it must not expire (paused or recently resumed destinations):
   about 320 to 350 ms for 200,000 on a paused one. A partial index on pending
@@ -314,7 +377,9 @@ pnpm db:migrate
 pnpm test            # builds first; needs Postgres and Redis; throwaway databases and keys
 pnpm dev:api         # needs the API variables in .env, see .env.example
 pnpm dev:worker      # also needs REDIS_URL
-pnpm typecheck       # also the build
+pnpm dev:web         # http://127.0.0.1:3001; needs the DASHBOARD_ variables
+pnpm build:web
+pnpm typecheck       # builds all but apps/web, which it only type checks
 pnpm lint
 pnpm format:check
 pnpm db:generate     # after a schema change

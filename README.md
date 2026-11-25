@@ -6,6 +6,13 @@ Work in progress. Setup commands and design decisions are in [CLAUDE.md](CLAUDE.
 Delivery is **at-least-once** and unordered. If you receive webhooks from Hookline, read
 [docs/receiving-webhooks.md](docs/receiving-webhooks.md).
 
+## Dashboard
+
+A Next.js dashboard is being built in `apps/web`. So far it has **a login and an empty
+overview page, and shows no data**. Set `DASHBOARD_PASSWORD` and
+`DASHBOARD_SESSION_SECRET` in `.env` (see `.env.example`), run `pnpm dev:web`, and open
+http://127.0.0.1:3001. It is not ready to be deployed: login attempts are not limited.
+
 ## Failed deliveries and replay
 
 A delivery that fails all 12 attempts of its retry budget is marked **dead**. The
