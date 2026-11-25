@@ -36,6 +36,13 @@
       "when": 1795586863336,
       "tag": "0004_dead_letter_and_replay",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795589310091,
+      "tag": "0005_read_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -238,6 +238,19 @@ describe('delivery counts', () => {
     expect(lastDay.counts).toEqual({ pending: 1, delivered: 0, dead: 0 });
   });
 
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+
+  it.each([
+    ['exactly 7 days', () => 'from=2026-06-01T00:00:00Z&to=2026-06-08T00:00:00Z', 200],
+    ['only a recent from', () => `from=${daysAgo(6)}`, 200],
+    ['only a to, which implies the 24 hours before it', () => 'to=2026-06-02T00:00:00Z', 200],
+    // Without "to" the window ends now, so an old "from" alone is too wide.
+    ['only a from 8 days ago', () => `from=${daysAgo(8)}`, 400],
+    ['a year', () => 'from=2025-06-01T00:00:00Z&to=2026-06-01T00:00:00Z', 400],
+  ])('limit the window: %s', async (_name, query, status) => {
+    expect((await app.admin('GET', `/deliveries/stats?${query()}`)).status).toBe(status);
+  });
+
   it.each([
     'from=2026-06-01T00:00:00Z&to=2026-06-08T00:00:01Z',
     'from=2026-06-02T00:00:00Z&to=2026-06-01T00:00:00Z',
