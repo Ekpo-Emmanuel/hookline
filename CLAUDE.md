@@ -62,6 +62,10 @@ destinations.
   on 429 or 503 (seconds or HTTP date) can only lengthen a delay, capped at 6 h.
 - **Success is 2xx only.** Every other result is retried, including all 4xx.
   Redirects are never followed.
+- **Outbound requests:** the stored raw bytes, unchanged. `X-Hookline-Signature` is
+  `v1=` HMAC-SHA256 over `<timestamp>.<deliveryId>.<body>`. Forwarded, unsigned:
+  `Content-Type` and the `X-GitHub-*` event, delivery and hook ID headers. Provider
+  signatures are not forwarded. Receiver rules: `docs/receiving-webhooks.md`.
 - **Delivery states:** `pending`, `delivered`, `dead`. A failed attempt leaves the
   delivery `pending` with a later `next_attempt_at`. A worker claims a delivery by
   setting `locked_until`, so the claim of a crashed worker expires.
