@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, integer, pgEnum, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, integer, pgEnum, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, primaryId, timestamptz } from './columns.js';
 import { deliveries } from './deliveries.js';
 
@@ -30,6 +30,8 @@ export const deliveryAttempts = pgTable(
     /** Equals the delivery's attempt_count at the moment of the claim. */
     attemptNumber: integer().notNull(),
     startedAt: createdAt(),
+    /** Sent to test a destination whose circuit was open. */
+    isProbe: boolean().notNull().default(false),
     finishedAt: timestamptz(),
     /** Null while the attempt is running. */
     outcome: attemptOutcome(),
