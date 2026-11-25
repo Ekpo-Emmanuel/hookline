@@ -83,7 +83,9 @@ destinations.
   **never down**. The claim sets `locked_until` and `next_attempt_at` to now plus the
   lease (60 s; at least twice the timeout; never renewed). So the claim of a crashed
   worker expires, and the next claim marks its attempt `abandoned`.
-- **Fencing:** a failure applies only while `attempt_count` is the worker's own. A
+- **Fencing:** a failure applies only while `attempt_count` is the worker's own **and
+  its attempt row is still unfinished**. The count alone is not enough: replay keeps
+  it. A
   success applies even after the lease is lost, because the destination accepted it.
   If the 12th attempt never reports back, the next claim marks the delivery `dead`.
   Transactions lock the delivery row before attempt rows.

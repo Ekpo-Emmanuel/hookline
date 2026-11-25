@@ -283,3 +283,44 @@ describe('the retry budget', () => {
     });
   });
 });
+
+describe('a stale worker after a replay', () => {
+  /**
+   * Worker A claims the last attempt and stalls. Its lease expires, the delivery is
+   * marked dead, and it is replayed. A replay keeps attempt_count, so A's count still
+   * matches when it finally reports.
+   */
+  async function replayedWhileAttemptIsOut() {
+    const id = await createDelivery(db);
+    await setCount(id, 11);
+    await claim(id, 11);
+    await makeDue(db, id);
+    expect(await claim(id, 12)).toEqual({ kind: 'exhausted' });
+    await db
+      .update(deliveries)
+      .set({
+        status: 'pending',
+        deadAt: null,
+        deadReason: null,
+        nextAttemptAt: new Date(),
+        attemptBudgetBase: 12,
+        replayCount: 1,
+      })
+      .where(eq(deliveries.id, id));
+    return id;
+  }
+
+  it.each([
+    ['mark it dead again', { delayMs: 0, maxAttempts: 0 }],
+    ['postpone it', { delayMs: 3_600_000, maxAttempts: 12 }],
+    ['release it', 'release' as const],
+  ])('cannot %s', async (_name, next) => {
+    const id = await replayedWhileAttemptIsOut();
+    const before = await readDelivery(db, id);
+
+    expect(await finishFailure(db, id, 12, bad, next)).toEqual({ kind: 'stale' });
+
+    expect(await readDelivery(db, id)).toEqual(before);
+    expect(await readAttempts(db, id)).toMatchObject([{ outcome: 'abandoned' }]);
+  });
+});

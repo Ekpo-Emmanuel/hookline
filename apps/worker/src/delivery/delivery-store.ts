@@ -2,8 +2,10 @@
  * The state changes of a delivery. Postgres is the source of truth, and every time
  * comes from its clock.
  *
- * `attempt_count` counts attempts started. It only goes up, so it also fences out
- * stale workers: a failure is applied only while the count is still the worker's own.
+ * `attempt_count` counts attempts started and only goes up. A failure is applied only
+ * while the count is still the worker's own AND its attempt row is still unfinished.
+ * The count alone is not enough: a delivery that was marked dead and then replayed
+ * keeps its count, while the attempt that was still out has been marked abandoned.
  *
  * Every transaction locks the delivery row before it touches attempt rows, so that a
  * stale worker and a new claim cannot deadlock.
@@ -238,6 +240,16 @@ export function finishFailure(
 
     const dead = next !== 'release' && attemptNumber - locked.attemptBudgetBase >= next.maxAttempts;
     const delayMs = next === 'release' ? 0 : next.delayMs;
+    // The fence, part one: only an attempt that is still unfinished may report.
+    const reported = await tx
+      .update(deliveryAttempts)
+      .set(attemptValues(result))
+      .where(and(thisAttempt(deliveryId, attemptNumber), isNull(deliveryAttempts.outcome)))
+      .returning({ id: deliveryAttempts.id });
+    if (reported.length === 0) return { kind: 'stale' };
+
+    // Part two: nothing newer has happened to the delivery. The attempt row above is
+    // kept either way, as the record of what happened.
     const applied = await tx
       .update(deliveries)
       .set(dead ? markedDead : { nextAttemptAt: fromNow(delayMs), lockedUntil: null })
@@ -249,11 +261,6 @@ export function finishFailure(
         ),
       )
       .returning({ id: deliveries.id });
-
-    await tx
-      .update(deliveryAttempts)
-      .set(attemptValues(result))
-      .where(and(thisAttempt(deliveryId, attemptNumber), isNull(deliveryAttempts.outcome)));
 
     if (applied.length === 0) return { kind: 'stale' };
     return dead ? { kind: 'dead' } : { kind: 'retry', attemptCount: attemptNumber, delayMs };
