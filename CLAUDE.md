@@ -75,6 +75,11 @@ destinations.
   `SECRET_ENCRYPTION_KEY` (32 bytes, base64). Key rotation would be a new version.
 - **Node-only code in `packages/shared`** is exported from subpaths
   (`@hookline/shared/secrets`, `@hookline/shared/signatures`), never from the root.
+- **Signature verifiers** are pure functions over the raw bytes, with constant-time
+  comparison. Stripe: 300-second tolerance in **both** directions (the server clock must
+  be accurate), any matching `v1` value is accepted. GitHub: `X-Hub-Signature-256` only.
+  Tests also check against the official `stripe` library (test-only dependency) and
+  GitHub's documented test vector.
 - **Raw body** is stored as `bytea`, byte for byte. Never re-serialize it.
 - **Ingest tokens** are stored only as hashes. The full URL is shown once, at creation.
 - **Queue:** the BullMQ `jobId` is the delivery ID, so duplicate enqueues collapse.

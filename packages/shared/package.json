@@ -11,6 +11,13 @@
     "./secrets": {
       "types": "./dist/secrets.d.ts",
       "default": "./dist/secrets.js"
+    },
+    "./signatures": {
+      "types": "./dist/signatures/index.d.ts",
+      "default": "./dist/signatures/index.js"
     }
+  },
+  "devDependencies": {
+    "stripe": "^23.2.0"
   }
 }
