@@ -3,3 +3,4 @@ coverage/
 pnpm-lock.yaml
 packages/db/drizzle/
 *.md
+next-env.d.ts
