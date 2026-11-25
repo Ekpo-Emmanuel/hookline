@@ -145,6 +145,27 @@ destinations.
 before the Phase 2 worker sends its first request. Secret encryption (rule 5) must be
 in place before anything writes a secret.
 
+## Before any public deploy
+
+Every item must be done before Hookline is reachable from the public internet.
+
+- [ ] **Ingest rate limiting.** `POST /i/:token` has none.
+- [ ] **Reject by `Content-Length` and look up the token before buffering the body.**
+  Today the body is buffered, up to `INGEST_MAX_BODY_BYTES`, before the token lookup, so
+  a caller without a valid token can make the API hold that much per request. The
+  parser library (`raw-body` 3.0.2) already answers 413 before reading when the declared
+  `Content-Length` exceeds the limit, but no test pins that down. A request without
+  `Content-Length` is only cut off while it is being read. Doing the lookup first
+  changes the current "size check runs before the token lookup" behavior.
+- [ ] **SSRF protection at delivery time:** resolve DNS and block private and reserved
+  IP addresses. The check at destination creation resolves nothing. This is also
+  required before the Phase 2 worker sends its first request, deployed or not.
+- [ ] **Unresolved `esbuild` audit advisory** (moderate,
+  [GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99)), reached
+  through the `drizzle-kit` development dependency
+  (`@esbuild-kit/esm-loader`). It concerns esbuild's development server, which the
+  project's scripts do not start. Upgrade, override or accept it explicitly.
+
 ## Commands
 
 pnpm is pinned in `package.json`. Run `corepack enable` once to put it on `PATH`.
