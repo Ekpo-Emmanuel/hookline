@@ -1,0 +1,86 @@
+/** Data migrations, run against rows that existed before them. */
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sql } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runMigrations } from './run-migrations.js';
+import { createTestDatabase, type TestDatabase } from './test-database.js';
+
+let database: TestDatabase | undefined;
+const folders: string[] = [];
+
+afterEach(async () => {
+  await database?.drop();
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+/** A copy of the migrations that stops after the first `count`. */
+function migrationsUpTo(count: number): string {
+  const folder = mkdtempSync(join(tmpdir(), 'hookline-migrations-'));
+  folders.push(folder);
+  cpSync(fileURLToPath(new URL('../drizzle', import.meta.url)), folder, { recursive: true });
+  const journalPath = join(folder, 'meta', '_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: unknown[] };
+  writeFileSync(
+    journalPath,
+    JSON.stringify({ ...journal, entries: journal.entries.slice(0, count) }),
+  );
+  return folder;
+}
+
+describe('the dead-letter columns migration', () => {
+  it('fills dead_at and dead_reason for deliveries that were already dead', async () => {
+    database = await createTestDatabase({ migrate: false });
+    const { db } = database;
+    await migrate(db, { migrationsFolder: migrationsUpTo(4) });
+    await db.execute(sql`
+      WITH s AS (
+        INSERT INTO sources (workspace_id, name, provider, ingest_token_hash)
+        SELECT id, 's', 'stripe', 'h' FROM workspaces RETURNING id, workspace_id
+      ), d AS (
+        INSERT INTO destinations (workspace_id, name, url, signing_secret_encrypted)
+        SELECT workspace_id, n, 'https://example.com/', 'x'
+        FROM s, unnest(ARRAY['with attempt', 'without attempt', 'pending']) n RETURNING id, name
+      ), e AS (
+        INSERT INTO events (source_id, provider_event_id, event_type, raw_body, headers)
+        SELECT id, 'evt', 't', ''::bytea, '{}' FROM s RETURNING id
+      )
+      INSERT INTO deliveries (event_id, destination_id, status, attempt_count, next_attempt_at, created_at)
+      SELECT e.id, d.id,
+        CASE WHEN d.name = 'pending' THEN 'pending' ELSE 'dead' END::delivery_status,
+        1, CASE WHEN d.name = 'pending' THEN now() END, '2026-01-01T00:00:00Z'
+      FROM e, d`);
+    await db.execute(sql`
+      INSERT INTO delivery_attempts (delivery_id, attempt_number, outcome, finished_at)
+      SELECT x.id, 1, 'http_error', '2026-01-02T00:00:00Z'
+      FROM deliveries x JOIN destinations d ON d.id = x.destination_id WHERE d.name = 'with attempt'`);
+
+    await runMigrations(db);
+
+    const { rows } = await db.execute(sql`
+      SELECT d.name, to_char(x.dead_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS died,
+             x.dead_reason AS reason, x.attempt_budget_base AS base, x.replay_count AS replays
+      FROM deliveries x JOIN destinations d ON d.id = x.destination_id ORDER BY d.name`);
+    expect(rows).toEqual([
+      { name: 'pending', died: null, reason: null, base: 0, replays: 0 },
+      {
+        name: 'with attempt',
+        died: '2026-01-02',
+        reason: 'attempts_exhausted',
+        base: 0,
+        replays: 0,
+      },
+      // Without a finished attempt, the creation time is the best that is known.
+      {
+        name: 'without attempt',
+        died: '2026-01-01',
+        reason: 'attempts_exhausted',
+        base: 0,
+        replays: 0,
+      },
+    ]);
+  });
+});

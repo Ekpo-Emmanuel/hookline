@@ -234,3 +234,52 @@ describe('finding due deliveries', () => {
     expect(found).toEqual([older, due]);
   });
 });
+
+describe('the retry budget', () => {
+  /** A delivery that has used 12 attempts and was then given a new budget. */
+  async function withNewBudget() {
+    const id = await createDelivery(db);
+    await db
+      .update(deliveries)
+      .set({ attemptCount: 12, attemptBudgetBase: 12 })
+      .where(eq(deliveries.id, id));
+    return id;
+  }
+
+  it('counts from the budget base, while the attempt number keeps rising', async () => {
+    const id = await withNewBudget();
+
+    expect(await claim(id, 12)).toMatchObject({
+      kind: 'claimed',
+      delivery: { attemptNumber: 13, cycleAttempt: 1 },
+    });
+    expect((await finishFailure(db, id, 13, bad, retryIn(0))).kind).toBe('retry');
+  });
+
+  it('is exhausted twelve attempts after the base', async () => {
+    const id = await withNewBudget();
+    await setCount(id, 23);
+    await claim(id, 23);
+
+    expect(await finishFailure(db, id, 24, bad, retryIn(0))).toEqual({ kind: 'dead' });
+    const row = await readDelivery(db, id);
+    expect(row).toMatchObject({ status: 'dead', deadReason: 'attempts_exhausted' });
+    expect(row.deadAt).toBeInstanceOf(Date);
+  });
+
+  it('lets a late success revive a delivery that was marked dead', async () => {
+    const id = await createDelivery(db);
+    await setCount(id, 11);
+    await claim(id, 11);
+    await makeDue(db, id);
+    expect(await claim(id, 12)).toEqual({ kind: 'exhausted' });
+
+    await finishSuccess(db, id, 12, ok);
+
+    expect(await readDelivery(db, id)).toMatchObject({
+      status: 'delivered',
+      deadAt: null,
+      deadReason: null,
+    });
+  });
+});

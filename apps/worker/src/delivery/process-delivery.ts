@@ -63,7 +63,7 @@ export async function processDelivery(context: DeliveryContext, job: DeliveryJob
     result.outcome === 'aborted'
       ? 'release'
       : {
-          delayMs: retryDelayMs(attemptNumber, response, { random: context.random }),
+          delayMs: retryDelayMs(claim.delivery.cycleAttempt, response, { random: context.random }),
           maxAttempts: MAX_ATTEMPTS,
         },
   );

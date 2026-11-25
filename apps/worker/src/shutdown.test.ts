@@ -32,7 +32,13 @@ beforeEach(async () => {
   env.receiver.requests.length = 0;
   await env.db
     .update(deliveries)
-    .set({ status: 'dead', nextAttemptAt: null, lockedUntil: null })
+    .set({
+      status: 'dead',
+      deadAt: new Date(),
+      deadReason: 'attempts_exhausted',
+      nextAttemptAt: null,
+      lockedUntil: null,
+    })
     .where(eq(deliveries.status, 'pending'));
 });
 

@@ -4,6 +4,12 @@ import { createdAt, primaryId, timestamptz } from './columns.js';
 import { destinations } from './destinations.js';
 import { events } from './events.js';
 
+export const deadReason = pgEnum('dead_reason', [
+  'attempts_exhausted',
+  /** Reserved for the circuit breaker's age limit. */
+  'expired',
+]);
+
 /** The dead-letter queue is the set of deliveries with status `dead`. */
 export const deliveryStatus = pgEnum('delivery_status', ['pending', 'delivered', 'dead']);
 
@@ -19,7 +25,17 @@ export const deliveries = pgTable(
       .notNull()
       .references(() => destinations.id),
     status: deliveryStatus().notNull().default('pending'),
+    /** Attempts started over the delivery's whole life. It never goes down. */
     attemptCount: integer().notNull().default(0),
+    /**
+     * Where the current retry budget starts: attempts in this cycle are
+     * attempt_count - attempt_budget_base. A replay moves it to attempt_count.
+     */
+    attemptBudgetBase: integer().notNull().default(0),
+    replayCount: integer().notNull().default(0),
+    replayedAt: timestamptz(),
+    deadAt: timestamptz(),
+    deadReason: deadReason(),
     nextAttemptAt: timestamptz().defaultNow(),
     /** A worker's claim. It expires, so a crashed worker cannot strand a delivery. */
     lockedUntil: timestamptz(),
@@ -38,6 +54,19 @@ export const deliveries = pgTable(
       sql`(${table.status} = 'delivered') = (${table.deliveredAt} IS NOT NULL)`,
     ),
     check('deliveries_attempt_count_not_negative', sql`${table.attemptCount} >= 0`),
+    check(
+      'deliveries_dead_at_matches_status',
+      sql`(${table.status} = 'dead') = (${table.deadAt} IS NOT NULL)`,
+    ),
+    check(
+      'deliveries_dead_reason_matches_dead_at',
+      sql`(${table.deadReason} IS NULL) = (${table.deadAt} IS NULL)`,
+    ),
+    check(
+      'deliveries_attempt_budget_base_in_range',
+      sql`${table.attemptBudgetBase} >= 0 AND ${table.attemptBudgetBase} <= ${table.attemptCount}`,
+    ),
+    check('deliveries_replay_count_not_negative', sql`${table.replayCount} >= 0`),
     // What the sweeper scans.
     index('deliveries_due_index')
       .on(table.nextAttemptAt)
