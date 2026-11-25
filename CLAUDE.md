@@ -53,8 +53,8 @@ destinations.
 - **Workspace scope:** `sources` and `destinations` have `workspace_id`. `events` and
   `deliveries` inherit scope through `source_id`. One default workspace is seeded by a
   migration (`DEFAULT_WORKSPACE_ID`). API keys and per-tenant limits wait for Phase 5.
-  Nothing in `deliveries` stops an event and a destination from different workspaces,
-  so `routes` must enforce that in the database (Phase 1).
+  `routes` carries `workspace_id` and enforces in the database that it links rows of
+  one workspace.
 - **Delivery states:** `pending`, `delivered`, `dead`. A failed attempt leaves the
   delivery `pending` with a later `next_attempt_at`. A worker claims a delivery by
   setting `locked_until`, so the claim of a crashed worker expires.
@@ -75,19 +75,25 @@ destinations.
   under the same ID from inside the running job. Postgres decides what is due, not
   BullMQ job state or BullMQ retries.
 
-## Open questions
+## Known limits
 
-- **Phase 1:** GitHub's signature covers the body, not the `X-GitHub-Delivery` header
-  used for dedupe. A captured request with a changed header would pass as a new event.
-  Decide whether to also dedupe on a body hash, which could drop real events that have
+- **Cross-workspace deliveries:** `routes` cannot link rows of different workspaces,
+  and ingest creates deliveries only from routes. Nothing in `deliveries` itself stops a
+  manual insert that pairs an event and a destination from different workspaces.
+  Closing this needs `workspace_id` on `events` and `deliveries`, which was rejected in
+  favor of inheriting scope through `source_id`.
+- **GitHub replay protection is limited.** GitHub signs the body only: there is no
+  signed timestamp, and the `X-GitHub-Delivery` header used for dedupe is unsigned. A
+  captured request with a changed header is accepted as a new event. There is
+  deliberately **no body-hash dedupe**, which could drop real events that have
   identical bodies.
 
 ## Phases
 
 | Phase | Scope                                                       |
 | ----- | ----------------------------------------------------------- |
-| 0     | Setup (**current**)                                         |
-| 1     | Ingest: Stripe and GitHub signatures, dedupe                |
+| 0     | Setup (done)                                                |
+| 1     | Ingest: Stripe and GitHub signatures, dedupe (**current**)  |
 | 2     | Deliver: worker, backoff, sweeper                           |
 | 3     | Recover: dead-letter queue, replay, circuit breaker         |
 | 4     | Dashboard                                                   |
