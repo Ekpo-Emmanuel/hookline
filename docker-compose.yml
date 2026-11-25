@@ -1,0 +1,42 @@
+name: hookline
+
+# Local development only. Ports are bound to 127.0.0.1 so that these services,
+# which use development credentials, are not reachable from the network.
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hookline}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookline}
+      POSTGRES_DB: ${POSTGRES_DB:-hookline}
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      # Postgres 18+ images expect the mount here, not at .../data. They keep
+      # PGDATA in a version-specific subdirectory (18/docker).
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # -h forces TCP, so this does not pass against the temporary server that
+      # runs during first-time initialization.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    # BullMQ requires noeviction: an evicted key would silently lose queue state.
+    command: ['redis-server', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:
+  redis-data:
