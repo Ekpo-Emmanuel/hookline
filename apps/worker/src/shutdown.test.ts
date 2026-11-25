@@ -14,8 +14,11 @@ import { createWorkerEnvironment, pause, until } from './testing/worker-env.js';
 
 const workerEntry = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const FAST = { DELIVERY_TIMEOUT_MS: '5000', DELIVERY_LEASE_MS: '10000', SWEEP_INTERVAL_MS: '100' };
-/** A new worker process took almost 10 seconds to start during a full test run. */
-const PROCESS_START_MS = 40_000;
+/**
+ * Starting a worker process takes about 6 seconds on an idle 4-core Windows machine, and
+ * took up to 52 with the CPU heavily oversubscribed.
+ */
+const PROCESS_START_MS = 90_000;
 
 let env: Awaited<ReturnType<typeof createWorkerEnvironment>>;
 const processes: ChildProcess[] = [];
@@ -122,7 +125,7 @@ describe('a worker killed mid-delivery', () => {
     // Not before the dead worker's lease expired.
     const gap = (attempts[1]?.startedAt.getTime() ?? 0) - (attempts[0]?.startedAt.getTime() ?? 0);
     expect(gap).toBeGreaterThanOrEqual(10_000);
-  }, 120_000);
+  }, 240_000);
 });
 
 describe('shutting down', () => {
@@ -199,6 +202,6 @@ describe('shutting down', () => {
       expect(worker.child.signalCode ?? worker.child.exitCode).toBe('SIGTERM');
       expect(await status(id)).toBe('delivered');
     },
-    90_000,
+    180_000,
   );
 });

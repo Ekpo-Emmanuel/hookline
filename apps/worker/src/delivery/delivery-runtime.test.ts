@@ -231,12 +231,16 @@ describe('several workers', () => {
     }
     await queue.close();
 
-    await until(async () => (await Promise.all(ids.map(status))).every((s) => s === 'delivered'));
+    // Shorter than the 60 s lease, so that a delivery left waiting on one still fails.
+    await until(
+      async () => (await Promise.all(ids.map(status))).every((s) => s === 'delivered'),
+      30_000,
+    );
     await pause(300);
 
     const received = env.receiver.requests.map(
       (request) => request.headers['x-hookline-delivery-id'],
     );
     expect(received.sort()).toEqual([...ids].sort());
-  });
+  }, 60_000);
 });
