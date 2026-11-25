@@ -98,6 +98,22 @@ destinations.
 before the Phase 2 worker sends its first request. Secret encryption (rule 5) must be
 in place before anything writes a secret.
 
+## Commands
+
+pnpm is pinned in `package.json`. Run `corepack enable` once to put it on `PATH`.
+
+```sh
+cp .env.example .env
+docker compose up -d --wait
+pnpm install
+pnpm db:migrate
+pnpm test            # needs Postgres; uses throwaway databases
+pnpm typecheck       # also the build
+pnpm lint
+pnpm format:check
+pnpm db:generate     # after a schema change
+```
+
 ## Conventions
 
 - Strict TypeScript, ESM everywhere (`NodeNext`; relative imports end in `.js`).
