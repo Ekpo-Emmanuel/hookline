@@ -41,6 +41,12 @@ describe('the proxy', () => {
     expect(send('/', { session: createSessionToken(SECRET) }).headers.get('location')).toBeNull();
   });
 
+  it('sends a visitor with a bad session cookie to the login page', () => {
+    const forged = createSessionToken(`${SECRET}-other`);
+
+    expect(send('/', { session: forged }).status).toBe(307);
+  });
+
   it('does not redirect a POST, which the action itself has to check', () => {
     expect(send('/', { method: 'POST' }).headers.get('location')).toBeNull();
   });
