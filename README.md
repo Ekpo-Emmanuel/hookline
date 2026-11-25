@@ -22,17 +22,34 @@ reached Hookline, will correctly ignore the replay. A receiver should record an 
 when its own processing succeeds, ideally in the same transaction, or a replay of work
 that failed would be skipped.
 
-### 72-hour expiry (planned, not built yet)
+### Circuit breaker and pause
 
-This policy arrives with the circuit breaker. **No delivery expires today.**
+Each destination has a circuit breaker. After 5 failures in a row it **opens**, and the
+destination's deliveries wait without using attempts. After a wait of 30 seconds,
+doubling to at most 10 minutes, one waiting delivery is sent as a **probe**. A success
+closes the circuit. An answer of 400, 413, 415 or 422 also closes it, because the
+destination is reachable and the problem may be that one payload.
 
-While a destination's circuit breaker is open, its deliveries wait without using
-attempts. One of them at a time is sent as a probe, and a failed probe does not use up
-its retry budget. So that deliveries cannot wait forever, if a probe fails more than
-**72 hours** after its delivery was created or last replayed, that delivery is marked
-dead with the reason `expired`. A paused destination's deliveries do not expire while
-it is paused, but an old one can expire at its first failed probe afterwards. An expired
-delivery can be replayed like any other dead one.
+`POST /destinations/:id/pause` stops new attempts; `/resume` lifts the pause and closes
+the circuit. At most 5 deliveries per destination are in progress at once.
+
+### 72-hour expiry
+
+**This is built and active.** A failed probe does not use up a delivery's 12-attempt
+retry budget, so a broken destination cannot exhaust its deliveries. So that they cannot
+wait forever, a delivery whose probe fails more than **72 hours** after it was created
+or last replayed is marked **dead** with the reason `expired`.
+
+- Expiry happens **only when a probe fails**. It is not a timer: at most one delivery
+  per probe can expire, and a delivery that is not probed stays pending however old it
+  is. With probes up to 10 minutes apart, a large backlog behind a broken destination
+  drains into the dead-letter queue very slowly.
+- A probe that is interrupted because its worker is shutting down never expires a
+  delivery.
+- A paused destination is not probed, so nothing expires while it is paused. An old
+  delivery can expire at its first failed probe afterwards.
+- An expired delivery can be replayed like any other dead one, and the replay starts a
+  new 72 hours.
 
 ## Security limits: replay protection
 

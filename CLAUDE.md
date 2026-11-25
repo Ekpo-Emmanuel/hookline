@@ -90,7 +90,7 @@ destinations.
   If the 12th attempt never reports back, the next claim marks the delivery `dead`.
   Transactions lock the delivery row before attempt rows.
 - **Dead-letter queue:** deliveries with status `dead`, with `dead_at` and
-  `dead_reason` (`attempts_exhausted`; `expired` is reserved for 3b). The database
+  `dead_reason` (`attempts_exhausted` or `expired`). The database
   requires both exactly when the status is `dead`.
 - **Retry budget:** attempts in the current cycle are
   `attempt_count - attempt_budget_base`. The budget and backoff use it;
@@ -106,9 +106,34 @@ destinations.
     before `deadBefore` (never later than now), which the client sends back while
     paging; `dryRun` counts.
 - **Event-level replay** is deferred to Phase 6.
-- **3b, not built yet:** circuit breaker, pause and resume, per-destination limit of 5,
-  per-destination sweeper, follow-up enqueue, and 72 h expiry. The breaker belongs in
-  the claim step.
+- **Circuit breaker** (`destination_circuits`, one row per destination, created by a
+  trigger): `closed`, `open`, `half_open`, plus `paused_at`, which overrides all three.
+  - Opens after 5 **counted** failures in a row; a success resets, and a gap over 10
+    minutes restarts the count. Counted: DNS, connection, TLS, timeout, blocked address,
+    3xx, 5xx and other 4xx. **Neutral:** 400, 413, 415, 422 (a neutral probe closes).
+    **No evidence:** internal, aborted, abandoned (an unsuccessful probe like this
+    reopens without a longer cooldown).
+  - Cooldown 30 s, doubling per failed probe to 10 min; a longer `Retry-After` extends
+    it, up to 6 h. Any success closes the circuit. Other failures leave an open or
+    half-open circuit alone, and stale ones never touch it.
+  - While waiting there is no claim, attempt or delivery write; due rows stay due.
+- **Probes:** one real delivery, elected at the claim and marked `is_probe`; it can be
+  replaced once its lease-long window expires. A probe that does not close the circuit
+  **does not use the retry budget** (`attempt_budget_base + 1`, also when abandoned),
+  and is delayed by its backoff so that another can go next.
+- **72 h expiry:** such a failed probe, more than 72 h after creation or latest replay,
+  marks the delivery `dead` / `expired`. A probe interrupted by shutdown does not, and
+  an abandoned one only refunds. Paused destinations are never probed.
+- **Per-destination limit:** 5 unexpired leases (half-open allows only the probe),
+  counted while holding the circuit row lock.
+- **Claim order:** lock the delivery row, then the circuit row (`FOR NO KEY UPDATE`).
+  Finishing uses the same order.
+- **Pause and resume:** `POST /destinations/:id/pause` and `/resume`, safe to repeat.
+  Attempts already out finish. Resume also closes the circuit.
+- **Sweeper:** each destination is offered its free slots (one when a probe is due, none
+  while paused), oldest due first, at most 1000 per sweep.
+- **Follow-up:** after an attempt ends, the worker enqueues what that destination has
+  room for, so that a backlog does not wait for sweeps.
 - **Read APIs:** `GET /events`, `/events/:id`, `/deliveries`, `/deliveries/:id`,
   `/deliveries/stats` (creation window, default 24 h, at most 7 days; not a backlog
   total). Event detail exposes headers and the raw body; lists do not.
@@ -185,20 +210,23 @@ destinations.
 - **Enqueueing never blocks:** `queue.add` stays pending while Redis is unreachable, so
   it is skipped unless the connection is ready, and abandoned after 250 ms.
 - **Scheduling:** after a failure commits, the worker adds the next ID with the
-  remaining delay plus 500 ms. The **sweeper** (in every worker, every 5 s, 500 oldest
-  due rows) covers lost adds, a wiped Redis and crashed workers.
+  remaining delay plus 500 ms. The **sweeper** (in every worker, every 5 s) covers
+  lost adds, a wiped Redis, crashed workers, probes and recovery.
 - **Ingest** enqueues after its commit, in parallel, and answers 200 even if that fails.
 - **Worker:** 20 concurrent jobs and up to 20 database connections.
 
 ## Known limits
 
-- **No per-destination concurrency limit.** One slow destination can occupy all of the
-  worker's 20 job slots. To be handled in Phase 3 with the circuit breaker.
+- **One limit for all destinations:** 5 in progress, not configurable per destination.
+  Claims for one destination are serialized on its circuit row; the cost at scale is
+  not measured.
+- **The breaker needs consecutive failures.** A destination that fails often but not 5
+  times in a row never opens, and a quiet one may not within the 10 minute gap.
+- **Expiry is slow for a large backlog:** at most one delivery per probe.
 - **Delivery stats are slow without a destination filter:** a few hundred
   milliseconds on 600,000 rows, because they join every delivery in the window to its
   event and source.
-- **Sweeper fairness:** each sweep takes the 500 oldest due deliveries, so a large
-  backlog for one destination delays others.
+- **Sweep cap:** many busy destinations still compete for the 1000 offers of a sweep.
 - **No real `SIGTERM` on Windows.** The signal test runs on Linux only.
 - **Cross-workspace deliveries:** `routes` cannot link rows of different workspaces,
   and ingest creates deliveries only from routes. Nothing in `deliveries` itself stops a
@@ -218,7 +246,7 @@ destinations.
 | 0     | Setup (done)                                                |
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
-| 3     | Recover: 3a replay, reads (**current**); 3b circuit breaker |
+| 3     | Recover: 3a replay, reads (done); 3b breaker (**current**)  |
 | 4     | Dashboard                                                   |
 | 5     | Multi-tenancy                                               |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
