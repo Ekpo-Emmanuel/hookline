@@ -1,5 +1,12 @@
+import { existsSync } from 'node:fs';
 import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
+
+// Local runs read .env. CI sets the variables directly.
+const envFile = new URL('.env', import.meta.url);
+if (existsSync(envFile)) {
+  process.loadEnvFile(envFile);
+}
 
 export default defineConfig({
   plugins: [

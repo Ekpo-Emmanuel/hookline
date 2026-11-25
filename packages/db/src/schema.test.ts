@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_WORKSPACE_ID } from './default-workspace.js';
+import { runMigrations } from './run-migrations.js';
+import { deliveries, destinations, events, sources, workspaces } from './schema/index.js';
+import { createTestDatabase } from './test-database.js';
+
+let testDatabase: Awaited<ReturnType<typeof createTestDatabase>>;
+let db: typeof testDatabase.db;
+
+beforeAll(async () => {
+  testDatabase = await createTestDatabase();
+  db = testDatabase.db;
+});
+
+afterAll(async () => {
+  await testDatabase.drop();
+});
+
+function one<T>(rows: T[]): T {
+  const [row] = rows;
+  if (!row) throw new Error('expected a row');
+  return row;
+}
+
+/** Drizzle wraps driver errors, so the Postgres constraint name is on `cause`. */
+const violates = (constraint: string) => ({ cause: { constraint } });
+
+const sourceValues = () => ({
+  workspaceId: DEFAULT_WORKSPACE_ID,
+  name: 'source',
+  provider: 'stripe' as const,
+  ingestTokenHash: randomUUID(),
+  signingSecretEncrypted: 'ciphertext',
+});
+
+const eventValues = (sourceId: string, providerEventId: string = randomUUID()) => ({
+  sourceId,
+  providerEventId,
+  eventType: 'invoice.paid',
+  rawBody: Buffer.from('{}'),
+  headers: {},
+});
+
+const createSource = async () => one(await db.insert(sources).values(sourceValues()).returning());
+
+async function createDeliveryTarget() {
+  const source = await createSource();
+  const event = one(await db.insert(events).values(eventValues(source.id)).returning());
+  const destination = one(
+    await db
+      .insert(destinations)
+      .values({
+        workspaceId: DEFAULT_WORKSPACE_ID,
+        name: 'destination',
+        url: 'https://example.com/hook',
+        signingSecretEncrypted: 'ciphertext',
+      })
+      .returning(),
+  );
+  return { eventId: event.id, destinationId: destination.id };
+}
+
+describe('migrations', () => {
+  it('seed exactly one default workspace', async () => {
+    const rows = await db.select().from(workspaces);
+
+    expect(rows.map((row) => row.id)).toEqual([DEFAULT_WORKSPACE_ID]);
+  });
+
+  it('can run again without changing anything', async () => {
+    await runMigrations(db);
+
+    expect(await db.select().from(workspaces)).toHaveLength(1);
+  });
+});
+
+describe('sources and destinations', () => {
+  it('require an existing workspace', async () => {
+    const insert = db.insert(sources).values({ ...sourceValues(), workspaceId: randomUUID() });
+
+    await expect(insert).rejects.toMatchObject(violates('sources_workspace_id_workspaces_id_fk'));
+  });
+
+  it('do not share an ingest token hash', async () => {
+    const source = await createSource();
+    const insert = db
+      .insert(sources)
+      .values({ ...sourceValues(), ingestTokenHash: source.ingestTokenHash });
+
+    await expect(insert).rejects.toMatchObject(violates('sources_ingest_token_hash_unique'));
+  });
+});
+
+describe('events', () => {
+  it('rejects a repeated provider event ID for the same source', async () => {
+    const source = await createSource();
+    await db.insert(events).values(eventValues(source.id, 'evt_1'));
+
+    await expect(db.insert(events).values(eventValues(source.id, 'evt_1'))).rejects.toMatchObject(
+      violates('events_source_id_provider_event_id_unique'),
+    );
+  });
+
+  it('allows the same provider event ID on different sources', async () => {
+    const first = await createSource();
+    const second = await createSource();
+
+    await db.insert(events).values(eventValues(first.id, 'evt_shared'));
+    await db.insert(events).values(eventValues(second.id, 'evt_shared'));
+  });
+
+  it('stores only one of many concurrent duplicates', async () => {
+    const source = await createSource();
+
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        db
+          .insert(events)
+          .values(eventValues(source.id, 'evt_race'))
+          .onConflictDoNothing({ target: [events.sourceId, events.providerEventId] })
+          .returning({ id: events.id }),
+      ),
+    );
+
+    expect(results.flat()).toHaveLength(1);
+    expect(await db.select().from(events).where(eq(events.sourceId, source.id))).toHaveLength(1);
+  });
+
+  it('rejects an empty provider event ID', async () => {
+    const source = await createSource();
+
+    await expect(db.insert(events).values(eventValues(source.id, ''))).rejects.toMatchObject(
+      violates('events_provider_event_id_not_empty'),
+    );
+  });
+
+  it('returns the raw body byte for byte', async () => {
+    const source = await createSource();
+    // Includes a NUL and bytes that are not valid UTF-8.
+    const rawBody = Buffer.from([0x7b, 0x00, 0xff, 0xfe, 0x0d, 0x0a, 0x20, 0x7d]);
+
+    const inserted = one(
+      await db
+        .insert(events)
+        .values({ ...eventValues(source.id), rawBody })
+        .returning(),
+    );
+    const stored = one(await db.select().from(events).where(eq(events.id, inserted.id)));
+
+    expect(stored.rawBody.equals(rawBody)).toBe(true);
+  });
+});
+
+describe('deliveries', () => {
+  it('start pending and immediately due', async () => {
+    const delivery = one(
+      await db
+        .insert(deliveries)
+        .values(await createDeliveryTarget())
+        .returning(),
+    );
+
+    expect(delivery).toMatchObject({
+      status: 'pending',
+      attemptCount: 0,
+      lockedUntil: null,
+      deliveredAt: null,
+    });
+    // Both columns default to now() in the same statement.
+    expect(delivery.nextAttemptAt).toEqual(delivery.createdAt);
+  });
+
+  it('are unique per event and destination', async () => {
+    const target = await createDeliveryTarget();
+    await db.insert(deliveries).values(target);
+
+    await expect(db.insert(deliveries).values(target)).rejects.toMatchObject(
+      violates('deliveries_event_id_destination_id_unique'),
+    );
+  });
+
+  it('cannot be pending without a due time', async () => {
+    const target = await createDeliveryTarget();
+
+    await expect(
+      db.insert(deliveries).values({ ...target, nextAttemptAt: null }),
+    ).rejects.toMatchObject(violates('deliveries_pending_has_next_attempt_at'));
+  });
+
+  it('cannot be delivered without a delivery time', async () => {
+    const target = await createDeliveryTarget();
+
+    await expect(
+      db.insert(deliveries).values({ ...target, status: 'delivered' }),
+    ).rejects.toMatchObject(violates('deliveries_delivered_at_matches_status'));
+  });
+
+  it('cannot have a delivery time unless delivered', async () => {
+    const target = await createDeliveryTarget();
+
+    await expect(
+      db.insert(deliveries).values({ ...target, deliveredAt: new Date() }),
+    ).rejects.toMatchObject(violates('deliveries_delivered_at_matches_status'));
+  });
+
+  it('cannot have a negative attempt count', async () => {
+    const target = await createDeliveryTarget();
+
+    await expect(
+      db.insert(deliveries).values({ ...target, attemptCount: -1 }),
+    ).rejects.toMatchObject(violates('deliveries_attempt_count_not_negative'));
+  });
+});
