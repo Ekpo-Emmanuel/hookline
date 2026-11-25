@@ -55,6 +55,8 @@ destinations.
   migration (`DEFAULT_WORKSPACE_ID`). API keys and per-tenant limits wait for Phase 5.
   `routes` carries `workspace_id` and enforces in the database that it links rows of
   one workspace.
+- **Attempts:** `delivery_attempts` has one row per claim, with a null outcome while it
+  runs. Nothing deletes rows in Phase 2.
 - **Delivery states:** `pending`, `delivered`, `dead`. A failed attempt leaves the
   delivery `pending` with a later `next_attempt_at`. A worker claims a delivery by
   setting `locked_until`, so the claim of a crashed worker expires.
@@ -174,6 +176,9 @@ Every item must be done before Hookline is reachable from the public internet.
   through the `drizzle-kit` development dependency
   (`@esbuild-kit/esm-loader`). It concerns esbuild's development server, which the
   project's scripts do not start. Upgrade, override or accept it explicitly.
+
+- [ ] **Retention for `delivery_attempts`.** The table grows without limit, and
+  response snippets may contain sensitive data.
 
 ## Commands
 
