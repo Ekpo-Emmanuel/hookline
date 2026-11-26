@@ -12,6 +12,7 @@ export default tseslint.config(
       '**/coverage/**',
       '**/.next/**',
       '**/next-env.d.ts',
+      'e2e/.results*/**',
       'packages/db/drizzle/**',
     ],
   },

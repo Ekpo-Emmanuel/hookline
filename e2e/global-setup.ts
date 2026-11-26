@@ -1,0 +1,89 @@
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { createWriteStream, mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import type { Stack } from './stack';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const web = `${root}/apps/web`;
+const PORT = 3101;
+const LOGIN = `http://127.0.0.1:${String(PORT)}/login`;
+
+const answers = () =>
+  fetch(LOGIN).then(
+    (response) => response.ok,
+    () => false,
+  );
+
+export default async function globalSetup() {
+  // A server that is already there would be tested instead of this build.
+  if (await answers()) throw new Error(`Something already answers on port ${String(PORT)}`);
+
+  const stack = spawn(
+    process.execPath,
+    ['--env-file-if-exists=.env', 'apps/api/dist/testing/e2e-stack.js'],
+    { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] },
+  );
+  const stackExit = new Promise((resolve) => stack.once('exit', resolve));
+  const details = await new Promise<Stack>((resolve, reject) => {
+    let output = '';
+    stack.stdout.on('data', (chunk: Buffer) => {
+      output += chunk.toString();
+      const line = /^E2E_STACK (.*)$/m.exec(output)?.[1];
+      if (line !== undefined) resolve(JSON.parse(line) as Stack);
+    });
+    stack.once('exit', (code) => {
+      reject(new Error(`The test stack stopped with code ${String(code)}`));
+    });
+  });
+
+  const password = randomBytes(18).toString('base64url');
+  const sessionSecret = randomBytes(32).toString('base64url');
+  mkdirSync(`${root}/e2e/.results-server`, { recursive: true });
+  const logFile = `${root}/e2e/.results-server/dashboard.log`;
+  const log = createWriteStream(logFile);
+  // The Next.js binary itself, so that stopping it stops the server on every system.
+  const next = createRequire(`${web}/package.json`).resolve('next/dist/bin/next');
+  const server = spawn(
+    process.execPath,
+    [next, 'start', '--hostname', '127.0.0.1', '--port', String(PORT)],
+    {
+      cwd: web,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        NEXT_TELEMETRY_DISABLED: '1',
+        HOOKLINE_API_URL: details.apiUrl,
+        ADMIN_API_KEY: details.adminKey,
+        DASHBOARD_PASSWORD: password,
+        DASHBOARD_SESSION_SECRET: sessionSecret,
+      },
+    },
+  );
+  server.stdout.pipe(log, { end: false });
+  server.stderr.pipe(log, { end: false });
+  const serverExit = new Promise((resolve) => server.once('exit', resolve));
+
+  const stop = async () => {
+    server.kill();
+    await serverExit;
+    stack.stdin.end();
+    await stackExit;
+    log.end();
+  };
+
+  const deadline = Date.now() + 60_000;
+  while (!(await answers())) {
+    if (Date.now() > deadline || server.exitCode !== null) {
+      await stop();
+      throw new Error(`The dashboard did not start. See ${logFile}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+
+  process.env['E2E_STACK'] = JSON.stringify(details);
+  process.env['E2E_PASSWORD'] = password;
+  process.env['E2E_DASHBOARD_LOG'] = logFile;
+  return stop;
+}

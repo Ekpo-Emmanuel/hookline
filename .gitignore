@@ -8,3 +8,5 @@ coverage/
 !.env.example
 *.log
 next-env.d.ts
+e2e/.results/
+e2e/.results-server/
