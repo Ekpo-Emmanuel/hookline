@@ -16,6 +16,10 @@
       "types": "./dist/api.d.ts",
       "default": "./dist/api.js"
     },
+    "./dashboard-token": {
+      "types": "./dist/dashboard-token.d.ts",
+      "default": "./dist/dashboard-token.js"
+    },
     "./secrets": {
       "types": "./dist/secrets.d.ts",
       "default": "./dist/secrets.js"
@@ -33,6 +37,7 @@
     "stripe": "^23.2.0"
   },
   "dependencies": {
+    "jose": "^6.2.18",
     "zod": "^4.6.7"
   }
 }

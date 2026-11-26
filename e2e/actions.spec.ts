@@ -2,7 +2,16 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { api, control, expect, expectAccessible, password, signIn, stack, test } from './fixtures';
+import {
+  api,
+  control,
+  dashboardSecrets,
+  expect,
+  expectAccessible,
+  signIn,
+  stack,
+  test,
+} from './fixtures';
 
 interface Delivery {
   id: string;
@@ -269,5 +278,6 @@ test('the dashboard’s log holds none of the secrets', () => {
   const log = readFileSync(process.env['E2E_DASHBOARD_LOG'] ?? '', 'utf8');
 
   expect(secrets.length).toBeGreaterThanOrEqual(5);
-  for (const value of [...secrets, password(), stack().adminKey]) expect(log).not.toContain(value);
+  for (const value of [...secrets, ...dashboardSecrets(), stack().adminKey])
+    expect(log).not.toContain(value);
 });

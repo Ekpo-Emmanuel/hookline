@@ -2,6 +2,8 @@
 export interface Stack {
   apiUrl: string;
   adminKey: string;
+  authDatabaseUrl: string;
+  dashboardPrivateKey: string;
   controlUrl: string;
   receiverUrl: string;
   seed: {

@@ -26,10 +26,29 @@ them before you leave the page.
 Browser tests: `pnpm typecheck && pnpm build:web && pnpm test:e2e`. Install their
 browser once with `pnpm exec playwright install --only-shell chromium`.
 
-Set `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `HOOKLINE_API_URL` and
-`ADMIN_API_KEY` in `.env` (see `.env.example`). Run the API with `pnpm dev:api`, then
-`pnpm dev:web`, and open http://127.0.0.1:3001. Times are shown in UTC. The dashboard is
-not ready to be deployed: login attempts are not limited.
+Each person signs in with GitHub and sees their own workspace. Only the accounts listed
+in `ALLOWED_GITHUB_IDS` get in. Times are shown in UTC. The dashboard is not ready to be
+deployed.
+
+### Setting up sign-in
+
+1. Run `pnpm db:migrate`.
+2. Run `pnpm auth:keys` in your own terminal and copy the four lines into `.env`.
+3. Run `pnpm db:auth-login`. It makes the limited database login in
+   `AUTH_DATABASE_URL`.
+4. On GitHub, open **Settings > Developer settings > OAuth Apps > New OAuth App** (an
+   OAuth App, not a GitHub App). Homepage URL: `http://127.0.0.1:3001`. Authorization
+   callback URL: `http://127.0.0.1:3001/api/auth/callback/github`. Leave device flow
+   off. Then generate a client secret.
+5. In `.env`, set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` from that app,
+   `BETTER_AUTH_URL=http://127.0.0.1:3001`, `ALLOWED_GITHUB_IDS` (numeric IDs, from
+   `gh api user --jq .id`) and, **before your first sign-in**,
+   `DEFAULT_WORKSPACE_OWNER_GITHUB_ID`, which gets the data made before there were
+   users.
+6. Start `pnpm dev:api` and `pnpm dev:web`, and open http://127.0.0.1:3001, using that
+   address and not `localhost`.
+
+`DASHBOARD_PASSWORD` and `DASHBOARD_SESSION_SECRET` are no longer used: delete them.
 
 ## Failed deliveries and replay
 

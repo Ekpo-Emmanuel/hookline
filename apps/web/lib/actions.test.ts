@@ -12,6 +12,10 @@ const session = { valid: true };
 const refresh = vi.fn();
 
 vi.mock('server-only', () => ({}));
+vi.mock('./api-access', () => ({
+  apiAccess: () =>
+    Promise.resolve({ ok: true, config: { baseUrl: 'http://127.0.0.1:3000', token: 't' } }),
+}));
 vi.mock('next/cache', () => ({
   refresh: () => {
     refresh();
@@ -55,8 +59,6 @@ beforeEach(() => {
   respond(500, {});
   vi.stubGlobal('fetch', fetched);
   vi.spyOn(console, 'error').mockImplementation(log);
-  vi.stubEnv('HOOKLINE_API_URL', 'http://127.0.0.1:3000');
-  vi.stubEnv('ADMIN_API_KEY', 'k'.repeat(32));
 });
 
 afterEach(() => {

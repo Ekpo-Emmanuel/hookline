@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./auth": {
+      "types": "./dist/schema/auth.d.ts",
+      "default": "./dist/schema/auth.js"
+    },
     "./testing": {
       "types": "./dist/test-database.d.ts",
       "default": "./dist/test-database.js"
@@ -15,7 +19,8 @@
   },
   "scripts": {
     "generate": "tsc -b && drizzle-kit generate",
-    "migrate": "tsc -b && node --env-file-if-exists=../../.env dist/migrate.js"
+    "migrate": "tsc -b && node --env-file-if-exists=../../.env dist/migrate.js",
+    "auth-login": "tsc -b && node --env-file-if-exists=../../.env dist/auth-login-cli.js"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
@@ -23,6 +28,7 @@
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "drizzle-kit": "^0.31.11"
+    "drizzle-kit": "^0.31.11",
+    "kysely": "0.29.9"
   }
 }

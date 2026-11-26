@@ -22,19 +22,32 @@ import {
   type SourceInput,
   sourceInput,
 } from './action-input';
-import { apiSend } from './api-client';
-import { loadApiConfig } from './api-config';
+import { apiAccess } from './api-access';
+import { apiSend, type WriteResult } from './api-client';
 import { REPLAY_BATCH } from './limits';
 import { requireSession } from './auth';
 import { type ActionResult, failure, invalidInput } from './action-result';
 
+/** One request to the API as the signed-in user. */
+async function call<T extends z.ZodType>(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  schema: T | undefined,
+  body?: unknown,
+): Promise<WriteResult<z.infer<T>>> {
+  const access = await apiAccess();
+  if (!access.ok) return { ok: false, problem: access.problem, messages: [] };
+  return apiSend(access.config, method, path, schema, body);
+}
+
+/** A change, after which the page shows the new state. */
 async function send<T extends z.ZodType>(
   method: 'POST' | 'PUT' | 'DELETE',
   path: string,
   schema: T | undefined,
   body?: unknown,
 ) {
-  const result = await apiSend(loadApiConfig(process.env), method, path, schema, body);
+  const result = await call(method, path, schema, body);
   // After a refusal or a lost answer too: the page may be showing old state.
   if (result.ok || result.problem !== 'invalid') refresh();
   return result;
@@ -69,13 +82,10 @@ export async function previewReplay(
   const parsed = replayFilterInput.safeParse(filter);
   if (!parsed.success) return invalidInput();
 
-  const result = await apiSend(
-    loadApiConfig(process.env),
-    'POST',
-    '/deliveries/replay',
-    contract.replayPreviewSchema,
-    { filter: parsed.data, dryRun: true },
-  );
+  const result = await call('POST', '/deliveries/replay', contract.replayPreviewSchema, {
+    filter: parsed.data,
+    dryRun: true,
+  });
   if (!result.ok) return failure(result);
   const { matched, deadBefore } = result.data;
   return { ok: true, data: { matched, deadBefore } };

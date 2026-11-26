@@ -1,10 +1,15 @@
 import { redirect } from 'next/navigation';
 import { ThemeToggle } from '@/components/theme-toggle';
-import { hasSession } from '@/lib/auth';
-import { LoginForm } from './login-form';
+import { Button } from '@/components/ui/button';
+import { currentUser } from '@/lib/auth';
+import { signInWithGitHub } from './actions';
 
-export default async function LoginPage() {
-  if (await hasSession()) redirect('/');
+export default async function LoginPage({
+  searchParams,
+}: Readonly<{ searchParams: Promise<{ error?: string }> }>) {
+  if (await currentUser()) redirect('/');
+  // Only whether there was an error: its text comes from the address bar.
+  const failed = (await searchParams).error !== undefined;
 
   return (
     <main className="flex min-h-svh items-center justify-center p-4">
@@ -13,7 +18,17 @@ export default async function LoginPage() {
       </div>
       <div className="w-full max-w-xs">
         <h1 className="mb-4 text-base font-semibold">Sign in to Hookline</h1>
-        <LoginForm />
+        {failed && (
+          <p role="alert" className="mb-3 text-sm text-destructive">
+            Sign-in did not succeed. This GitHub account may not be allowed, or its email may not be
+            verified.
+          </p>
+        )}
+        <form action={signInWithGitHub}>
+          <Button type="submit" size="lg" className="w-full">
+            Sign in with GitHub
+          </Button>
+        </form>
       </div>
     </main>
   );

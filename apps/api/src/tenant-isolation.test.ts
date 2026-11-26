@@ -4,14 +4,17 @@
  * this test until someone has said how it is isolated.
  */
 import { randomUUID } from 'node:crypto';
+import { signDashboardToken } from '@hookline/shared/dashboard-token';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startTestApp } from './test-app.js';
 import {
+  addMember,
   createDelivery,
   createDestination,
   createEvent,
   createSource,
+  createUser,
   createWorkspace,
 } from './testing/seed.js';
 
@@ -31,6 +34,10 @@ interface Rows {
 
 let app: App;
 let attacker: Client;
+/** The two ways to act in my workspace, each attacked with in turn. */
+let byAdminKey: Client;
+let byMemberToken: Client;
+let myUserId: string;
 let mine: Rows;
 let theirs: Rows;
 
@@ -80,7 +87,25 @@ beforeAll(async () => {
   app = await startTestApp();
   mine = await seed(await createWorkspace(app.db));
   theirs = await seed(await createWorkspace(app.db));
-  attacker = (await app.actingAs(mine.workspaceId)).admin;
+  byAdminKey = (await app.actingAs(mine.workspaceId)).admin;
+  myUserId = await createUser(app.db);
+  await addMember(app.db, mine.workspaceId, myUserId);
+  // Sent to the instance whose admin key acts in the default workspace, so that only
+  // the token can put the request in my workspace. Signed anew each time.
+  byMemberToken = async (method, path, body, authorization) =>
+    app.admin(
+      method,
+      path,
+      body,
+      authorization === undefined
+        ? `Bearer ${await signDashboardToken(app.dashboardPrivateKey, {
+            purpose: 'management',
+            userId: myUserId,
+            workspaceId: mine.workspaceId,
+          })}`
+        : authorization,
+    );
+  attacker = byAdminKey;
 });
 
 afterAll(async () => {
@@ -218,6 +243,9 @@ const ATTACKS: Record<string, () => Promise<void>> = {
   },
 };
 
+/** Takes a user, not a workspace, and has tests of its own: workspaces.test.ts. */
+const NOT_SCOPED = ['POST /dashboard/workspace'];
+
 /** Authenticated by the provider's signature and the source's token, not by a key. */
 const NOT_MANAGEMENT = ['POST /i/:token'];
 
@@ -240,15 +268,49 @@ describe('tenant isolation', () => {
     const routes = registeredRoutes();
 
     expect(routes.length).toBeGreaterThan(10);
-    expect([...Object.keys(ATTACKS), ...NOT_MANAGEMENT].sort()).toEqual([...routes].sort());
+    expect([...Object.keys(ATTACKS), ...NOT_SCOPED, ...NOT_MANAGEMENT].sort()).toEqual(
+      [...routes].sort(),
+    );
   });
 
-  it.each(Object.keys(ATTACKS))('%s cannot reach another workspace', async (route) => {
+  describe.each(['the admin key', "a member's token"])('with %s', (credential) => {
+    beforeAll(async () => {
+      attacker = credential === 'the admin key' ? byAdminKey : byMemberToken;
+      // The earlier round replayed my dead delivery.
+      await app.db.execute(
+        sql`UPDATE deliveries SET status = 'dead', next_attempt_at = NULL, dead_at = now(),
+            dead_reason = 'attempts_exhausted' WHERE id = ${mine.deadId}`,
+      );
+    });
+
+    it.each(Object.keys(ATTACKS))('%s cannot reach another workspace', async (route) => {
+      const before = await snapshot(theirs);
+
+      await ATTACKS[route]?.();
+
+      expect(await snapshot(theirs), 'their rows changed').toBe(before);
+    });
+  });
+
+  it.each(Object.keys(ATTACKS))('%s refuses a token for a workspace not mine', async (route) => {
+    const [method = '', template = ''] = route.split(' ');
+    const token = await signDashboardToken(app.dashboardPrivateKey, {
+      purpose: 'management',
+      userId: myUserId,
+      workspaceId: theirs.workspaceId,
+    });
     const before = await snapshot(theirs);
 
-    await ATTACKS[route]?.();
+    const response = await app.admin(
+      method,
+      template.replace(':id', theirs.destinationId),
+      undefined,
+      `Bearer ${token}`,
+    );
 
-    expect(await snapshot(theirs), 'their rows changed').toBe(before);
+    expect(response.status).toBe(401);
+    expectNothingOfTheirs(response.text);
+    expect(await snapshot(theirs)).toBe(before);
   });
 
   it('would notice a change: the same actions work on rows of my own', async () => {
@@ -261,7 +323,7 @@ describe('tenant isolation', () => {
     expect(await snapshot(theirs)).not.toBe(before);
   });
 
-  it.each(Object.keys(ATTACKS))('%s needs the admin key', async (route) => {
+  it.each(Object.keys(ATTACKS))('%s needs a credential', async (route) => {
     const [method = '', template = ''] = route.split(' ');
     const path = template.replace(':id', randomUUID());
 

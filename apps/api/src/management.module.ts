@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AdminGuard } from './admin.guard.js';
+import { DashboardController } from './dashboard/dashboard.controller.js';
+import { OnboardingGuard } from './dashboard/onboarding.guard.js';
+import { WorkspacesService } from './dashboard/workspaces.service.js';
 import { DeliveriesController } from './deliveries/deliveries.controller.js';
 import { DeliveriesService } from './deliveries/deliveries.service.js';
 import { ReplayService } from './deliveries/replay.service.js';
@@ -19,9 +22,12 @@ import { SourcesService } from './sources/sources.service.js';
     RoutesController,
     EventsController,
     DeliveriesController,
+    DashboardController,
   ],
   providers: [
     AdminGuard,
+    OnboardingGuard,
+    WorkspacesService,
     SourcesService,
     DestinationsService,
     RoutesService,

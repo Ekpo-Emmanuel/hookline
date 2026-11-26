@@ -24,7 +24,9 @@ export function contentSecurityPolicy({
     "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
-    "form-action 'self'",
+    // Signing in is a form whose answer redirects to GitHub. Without JavaScript the
+    // browser checks that redirect against this list too.
+    "form-action 'self' https://github.com",
     "frame-ancestors 'none'",
   ].join('; ');
 }

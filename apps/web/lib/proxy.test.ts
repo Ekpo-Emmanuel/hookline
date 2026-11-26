@@ -1,14 +1,9 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { proxy } from '../proxy';
-import { createSessionToken } from './session-token';
-
-const SECRET = 'test-session-secret-0123456789abcdef';
 
 beforeEach(() => {
   vi.stubEnv('NODE_ENV', 'production');
-  vi.stubEnv('DASHBOARD_PASSWORD', 'a-long-test-password');
-  vi.stubEnv('DASHBOARD_SESSION_SECRET', SECRET);
 });
 
 afterEach(() => {
@@ -19,7 +14,7 @@ const send = (path: string, init: { method?: string; session?: string } = {}) =>
   proxy(
     new NextRequest(`http://localhost:3001${path}`, {
       method: init.method ?? 'GET',
-      headers: init.session ? { cookie: `__Host-hookline_session=${init.session}` } : {},
+      headers: init.session ? { cookie: `${init.session}=anything` } : {},
     }),
   );
 
@@ -36,15 +31,24 @@ describe('the proxy', () => {
     },
   );
 
-  it('lets the login page and a signed-in visitor through', () => {
+  it('lets the login page and the callback from GitHub through', () => {
     expect(send('/login').headers.get('location')).toBeNull();
-    expect(send('/', { session: createSessionToken(SECRET) }).headers.get('location')).toBeNull();
+    expect(send('/api/auth/callback/github?code=c').headers.get('location')).toBeNull();
+    expect(send('/api/auth/sign-out').status).toBe(307);
   });
 
-  it('sends a visitor with a bad session cookie to the login page', () => {
-    const forged = createSessionToken(`${SECRET}-other`);
+  // The pages check the session itself, so a made-up cookie gets no further than this.
+  it.each(['__Secure-hookline.session_token', 'hookline.session_token'])(
+    'lets through a visitor who has a %s cookie, without judging it',
+    (cookie) => {
+      expect(send('/', { session: cookie }).headers.get('location')).toBeNull();
+    },
+  );
 
-    expect(send('/', { session: forged }).status).toBe(307);
+  it('allows a form to lead to GitHub, and nowhere else outside', () => {
+    expect(send('/login').headers.get('content-security-policy')).toContain(
+      "form-action 'self' https://github.com;",
+    );
   });
 
   it('does not redirect a POST, which the action itself has to check', () => {

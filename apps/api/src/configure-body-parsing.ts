@@ -3,7 +3,14 @@ import { type ErrorRequestHandler, json, raw } from 'express';
 import type { Config } from './config.js';
 
 const INGEST_PATH = '/i';
-const MANAGEMENT_PATHS = ['/sources', '/destinations', '/routes', '/deliveries', '/events'];
+const MANAGEMENT_PATHS = [
+  '/sources',
+  '/destinations',
+  '/routes',
+  '/deliveries',
+  '/events',
+  '/dashboard',
+];
 
 export function configureBodyParsing(app: INestApplication, config: Config): void {
   app.use(

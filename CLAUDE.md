@@ -202,13 +202,14 @@ destinations.
   content type, limited to `INGEST_MAX_BODY_BYTES` (default 5 MiB, 413 above it);
   compressed bodies get 415. Management paths get a JSON parser. Register a parser for
   each new path. The size check runs before the token lookup.
-- **Admin access** until Phase 5: `Authorization: Bearer <ADMIN_API_KEY>` (at least 32
-  characters, constant-time compare).
+- **Management credentials** (`admin.guard.ts`): `Authorization: Bearer` with either
+  `ADMIN_API_KEY` (at least 32 characters, constant-time compare; default workspace only;
+  until 5c) or a dashboard token (below).
 - **Logging:** never log ingest URLs (they contain the token) or raw database errors
   (Drizzle's message includes query parameters).
 - **Management API:** `POST`/`GET` on `/sources`, `/destinations`, `/routes`, plus
-  `PUT /sources/:id/signing-secret` and `DELETE /routes/:id`. Everything uses the default
-  workspace, and requests cannot name one. Responses never include stored secrets,
+  `PUT /sources/:id/signing-secret` and `DELETE /routes/:id`. The workspace comes from the
+  credential, and requests cannot name one. Responses never include stored secrets,
   ciphertext or token hashes. A destination's generated secret is returned once.
 - **Ingest tokens** are 32 random bytes, stored as SHA-256. Ingest URLs are built from
   `PUBLIC_BASE_URL`, never from the `Host` header. No token recovery or rotation yet.
@@ -255,20 +256,48 @@ dashboard-to-API token; **5c** API keys; **5e** rate limits, quotas, fair sweepi
 the token lookup before the body. **5d, the audit log, is optional and comes after the
 AWS deployment.**
 
-- **Sign-in (5b):** Better Auth with GitHub only, in Next.js, on its own Postgres role
-  that reaches only an `auth` schema. Its defaults are not safe enough; in a trial they
-  linked a second GitHub account to a user by email, accepted an unverified email, and
-  an allow-list hook on `account.create` still left a signed-in user. So: a gate that
-  wraps GitHub's `getUserInfo` (allow list of numeric IDs in `ALLOWED_GITHUB_IDS`, and
-  a verified email), `disableImplicitLinking`, only the OAuth callback exposed over
-  HTTP, every session check also checking the allow list, 24 hour sessions with no
-  sliding renewal or cookie cache, GitHub tokens not stored. It replaces
-  `DASHBOARD_PASSWORD` and our session code.
-- **Workspaces (5b):** `workspace_members` with the one role `owner`; one workspace per
-  user, made at first sign-in. The default workspace goes only to
-  `DEFAULT_WORKSPACE_OWNER_GITHUB_ID`. No organization plugin.
-- **Dashboard to API (5b):** a 60 second Ed25519 token with user, workspace and
-  audience. The API holds only the public key and checks membership on every request.
+- **Sign-in (5b, built):** Better Auth 1.7.28 with GitHub only, in Next.js. Its
+  defaults are not safe enough; in a trial they linked a second GitHub account to a user
+  by email, accepted an unverified email, and an allow-list hook on `account.create`
+  still left a signed-in user. So (`lib/auth-server.ts`, tested with the real library
+  and tables against a fake GitHub in `auth-flow.test.ts`):
+  - A gate wraps GitHub's `getUserInfo`: numeric ID in `ALLOWED_GITHUB_IDS` and a
+    verified email. A refused sign-in writes no user, account or session.
+  - `disableImplicitLinking`. A second GitHub account with the same email is refused.
+  - Only `GET /api/auth/callback/github` is served over HTTP; sign-in and sign-out are
+    Server Actions. A test fails if another route file appears.
+  - Every session check also checks the allow list, because Better Auth does not after
+    sign-in. Sessions are in the database: 24 hours, no cookie cache, no renewal (the
+    default one-day update age would not renew them either; `disableSessionRefresh` is a
+    second guard, which no test can tell apart). Sign-out deletes the row.
+  - GitHub tokens are not stored: hooks null them and `updateAccountOnSignIn` is off.
+    `encryptOAuthTokens` stays on in case a new version stores one.
+  - The cookie is `HttpOnly`, `SameSite=Lax` (the return from GitHub is cross-site),
+    and `Secure` with the `__Secure-` prefix except under `next dev`. It is no longer
+    `__Host-`.
+  - Telemetry is off. Only log messages are printed, never their details.
+- **Auth database:** tables `users`, `sessions`, `accounts`, `verifications` in the
+  `auth` schema, written by hand (`packages/db/src/schema/auth.ts`); an upgrade of
+  Better Auth needs a comparison with its schema. Migration 0010 makes the group role
+  `hookline_auth` (no login) with rights on those four tables only.
+  `pnpm db:auth-login` makes the login named in `AUTH_DATABASE_URL` a member. The
+  dashboard refuses to start if its login can read or change any table in `public` or
+  `drizzle`. The dashboard imports `@hookline/db/auth` and no other database code.
+- **Workspaces (5b, built):** `workspace_members` with the one role `owner`; one
+  workspace per user and one owner per workspace (database constraints). The API makes it
+  in `POST /dashboard/workspace`, which takes no input: it reads the user's GitHub ID
+  from `auth.accounts` itself, under a per-user advisory lock. The default workspace
+  goes only to `DEFAULT_WORKSPACE_OWNER_GITHUB_ID`, never to whoever signs in first;
+  unset, nobody gets it. **Set it before that user's first sign-in:** afterwards they
+  keep the workspace that they were given. No organization plugin.
+- **Dashboard to API (5b, built):** an Ed25519 token (`@hookline/shared/dashboard-token`,
+  `jose`), at most 60 seconds, 5 seconds of clock tolerance, signed anew for each
+  request. Two audiences: `hookline-api` names a user and workspace;
+  `hookline-api:onboarding` names a user only and works only on
+  `POST /dashboard/workspace`. The API holds only the public key
+  (`DASHBOARD_TOKEN_PUBLIC_KEY`; unset, no token is accepted) and checks membership in
+  the database on every request. It does not know the allow list or the session. A token
+  is not single-use. `pnpm auth:keys` prints new keys.
 - **API keys (5c):** our own table. `hlk_` and 32 random bytes, stored as SHA-256, shown
   once, with a display prefix, last use and revocation. A key cannot create or revoke
   keys. `ADMIN_API_KEY` is removed in 5c. Until then it acts in the default workspace
@@ -296,7 +325,7 @@ AWS deployment.**
   lockfile and its own pre-approved install scripts. The `shadcn` package was ejected:
   its CSS is in `app/globals.css` and it is not a dependency.
 - **Only the Next.js server calls the API** (Server Components and Server Actions).
-  `ADMIN_API_KEY` never reaches the browser, and the API needs no CORS. No API changes,
+  The token key never reaches the browser, and the API needs no CORS. No API changes,
   copied columns or new indexes are planned for the dashboard.
 - **API types:** response schemas in `@hookline/shared/api`, which the dashboard
   validates against. `api-contract.test.ts` checks real responses against them,
@@ -312,11 +341,13 @@ AWS deployment.**
   would otherwise fetch every visible link again: about 48 extra requests in 11 s on
   the delivery list.
 - **Times are UTC**, in tables and in the date filters.
-- **Login:** one shared `DASHBOARD_PASSWORD` (16 characters or more) and a cookie
-  signed with `DASHBOARD_SESSION_SECRET`: `HttpOnly`, `SameSite=Strict`, 12 hours,
-  `Secure` and `__Host-` except under `next dev`.
+- **Login:** GitHub, since 5b (see Phase 5 decisions). `lib/api-access.ts` turns the
+  session into a token for the API. The CSP's `form-action` also allows
+  `https://github.com`, where the sign-in form's answer redirects. The login page shows
+  its own error text, never the one in the address.
 - **Every page and every Server Action calls `requireSession`.** A layout or the proxy
-  protects neither. The proxy only redirects GET and HEAD as a convenience. A test
+  protects neither. The proxy only redirects GET and HEAD that have no session cookie,
+  without judging the cookie, as a convenience. A test
   reads each page's source for the call; actions need their own tests.
 - **Security headers** come from `proxy.ts`: a nonce-based CSP (set on the request too,
   where Next.js reads the nonce), no framing, `nosniff`, `no-store`, and
@@ -379,6 +410,15 @@ AWS deployment.**
 
 ## Known limits
 
+- **One `.env` locally:** the API's process loads the whole file, so it also holds the
+  token's private key, the GitHub client secret and the auth database URL, though it uses
+  none of them. A deployment must give each service only its own variables.
+- **The dashboard can act as any member:** whoever holds the private key can sign a token
+  for any user. Whoever can read `auth.sessions` can use those sessions: the tokens are
+  stored as they are (the cookie also needs `BETTER_AUTH_SECRET` for its signature).
+- **Signing in was tested against a fake GitHub only.**
+- **No way to invite, remove or move a user.** Removing an ID from `ALLOWED_GITHUB_IDS`
+  (and restarting the dashboard) ends its access; its rows stay.
 - **The dashboard reads whole lists** of sources and destinations for names and filter
   choices; the API does not paginate them.
 - **An event page transfers the whole body** from the API to the dashboard's server,
@@ -427,7 +467,7 @@ AWS deployment.**
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
 | 3     | Recover: 3a replay, reads; 3b breaker (done)                |
 | 4     | Dashboard: 4a login; 4b reads; 4c actions (done)            |
-| 5     | Multi-tenancy: 5a (**current**), 5b, 5c, 5e; 5d later       |
+| 5     | Multi-tenancy: 5a, 5b (**current**), 5c, 5e; 5d later       |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
 
 **Do not build ahead of the current phase.** SSRF blocking (rule 4) must be in place
@@ -438,14 +478,15 @@ in place before anything writes a secret.
 
 Every item must be done before Hookline is reachable from the public internet.
 
-- [ ] **Do not deploy before Phase 5e.** Until then there is one shared admin key and
-  password, no rate limits, and no fairness between workspaces.
+- [ ] **Do not deploy before Phase 5e.** Until then there is one shared admin key, no
+  rate limits, and no fairness between workspaces.
 - [ ] **Ingest rate limiting.** `POST /i/:token` has none.
-- [ ] **Dashboard login rate limiting.** Password guesses are not limited.
+- [ ] **Sign-in rate limiting.** GitHub guards the password. Starting a sign-in is a
+  Server Action that writes a row to `auth.verifications` without a limit, and Better
+  Auth's limiter does not cover calls made from the server.
 - [ ] **Dashboard deployment.** It is set up for loopback only. A deployment needs HTTPS
-  (the session cookie is `Secure`), HSTS and a decision on sessions: there is one shared
-  user, signing out does not revoke a copied cookie before its 12 hours end, and only
-  changing `DASHBOARD_SESSION_SECRET` ends all sessions. Changing the password ends none.
+  (the session cookie is `Secure`), HSTS, a second GitHub OAuth App for its address, and
+  separate variables for each service.
 - [ ] **Expiry scan cost with an old backlog.** Each sweep of each worker scans past
   overdue deliveries that it must not expire (paused or recently resumed destinations):
   about 320 to 350 ms for 200,000 on a paused one. A partial index on pending
@@ -483,10 +524,12 @@ cp .env.example .env
 docker compose up -d --wait
 pnpm install
 pnpm db:migrate
+pnpm auth:keys      # prints secrets for .env; run it in your own terminal
+pnpm db:auth-login  # makes the login in AUTH_DATABASE_URL
 pnpm test            # builds first; needs Postgres and Redis; throwaway databases and keys
 pnpm dev:api         # needs the API variables in .env, see .env.example
 pnpm dev:worker      # also needs REDIS_URL
-pnpm dev:web         # http://127.0.0.1:3001; needs the DASHBOARD_ variables
+pnpm dev:web         # http://127.0.0.1:3001; needs the dashboard variables
 pnpm build:web
 pnpm test:e2e        # after typecheck and build:web; needs Postgres and Redis
 pnpm typecheck       # builds all but apps/web, which it only type checks
