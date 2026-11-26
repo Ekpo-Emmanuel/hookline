@@ -1,4 +1,4 @@
-import { deliveries, destinations, events, sources, deliveryStatus } from '@hookline/db';
+import { deliveries, events, deliveryStatus } from '@hookline/db';
 import { eq, gte, lt, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { timeField } from '../pagination.js';
@@ -45,11 +45,7 @@ export function filterConditions(filter: DeliveryFilter): (SQL | undefined)[] {
 }
 
 /**
- * A delivery belongs to a workspace through its event's source. The database does not
- * stop a delivery from pairing that with another workspace's destination, so both must
- * match. Queries that use this join events, sources and destinations.
+ * Every management query on deliveries uses this. The database keeps a delivery's
+ * workspace equal to that of its event and its destination.
  */
-export const inWorkspace = (workspaceId: string): SQL[] => [
-  eq(sources.workspaceId, workspaceId),
-  eq(destinations.workspaceId, workspaceId),
-];
+export const inWorkspace = (workspaceId: string): SQL => eq(deliveries.workspaceId, workspaceId);

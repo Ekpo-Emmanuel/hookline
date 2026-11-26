@@ -1,5 +1,4 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { DEFAULT_WORKSPACE_ID } from '@hookline/db';
 import {
   type CanActivate,
   type ExecutionContext,
@@ -26,8 +25,8 @@ export class AdminGuard implements CanActivate {
     ) {
       throw new UnauthorizedException();
     }
-    // The one admin key acts in the default workspace.
-    request.workspaceId = DEFAULT_WORKSPACE_ID;
+    // The one admin key acts in one workspace, the default one outside tests.
+    request.workspaceId = this.config.adminWorkspaceId;
     return true;
   }
 }

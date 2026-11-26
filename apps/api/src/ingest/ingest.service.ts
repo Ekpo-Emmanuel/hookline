@@ -51,7 +51,7 @@ export class IngestService {
     const event = provider.identify(rawBody, headers);
     if (!event) throw new BadRequestException('Missing or invalid event ID or type');
 
-    const created = await this.store(source.id, event, rawBody, headers);
+    const created = await this.store(source, event, rawBody, headers);
     if (created) await this.enqueue(created);
     return { received: true, duplicate: !created };
   }
@@ -62,7 +62,7 @@ export class IngestService {
    * which changes nothing.
    */
   private async store(
-    sourceId: string,
+    { id: sourceId, workspaceId }: { id: string; workspaceId: string },
     event: ProviderEvent,
     rawBody: Buffer,
     headers: IncomingHttpHeaders,
@@ -73,7 +73,7 @@ export class IngestService {
         // nothing if that one commits, and takes over if it rolls back.
         const [inserted] = await tx
           .insert(events)
-          .values({ sourceId, ...event, rawBody, headers: storableHeaders(headers) })
+          .values({ workspaceId, sourceId, ...event, rawBody, headers: storableHeaders(headers) })
           .onConflictDoNothing({ target: [events.sourceId, events.providerEventId] })
           .returning({ id: events.id });
         if (!inserted) return undefined;
@@ -86,7 +86,13 @@ export class IngestService {
         // status and next_attempt_at default to pending and now().
         const created = await tx
           .insert(deliveries)
-          .values(matching.map(({ destinationId }) => ({ eventId: inserted.id, destinationId })))
+          .values(
+            matching.map(({ destinationId }) => ({
+              workspaceId,
+              eventId: inserted.id,
+              destinationId,
+            })),
+          )
           .returning({ id: deliveries.id });
         return created.map((delivery) => delivery.id);
       },

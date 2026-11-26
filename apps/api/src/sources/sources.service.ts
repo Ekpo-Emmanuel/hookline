@@ -76,7 +76,7 @@ export class SourcesService {
     await this.db
       .update(sources)
       .set({ signingSecretEncrypted: this.encrypt(source.id, signingSecret) })
-      .where(eq(sources.id, source.id));
+      .where(and(eq(sources.id, source.id), eq(sources.workspaceId, workspaceId)));
   }
 
   private encrypt(rowId: string, secret: string): string {

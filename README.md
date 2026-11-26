@@ -6,6 +6,14 @@ Work in progress. Setup commands and design decisions are in [CLAUDE.md](CLAUDE.
 Delivery is **at-least-once** and unordered. If you receive webhooks from Hookline, read
 [docs/receiving-webhooks.md](docs/receiving-webhooks.md).
 
+## Upgrading an existing database
+
+Stop the API and the worker, run `pnpm db:migrate`, then start them again. The migration
+that puts `workspace_id` on events and deliveries rewrites every row of both tables in
+one transaction, and code from before it cannot store events afterwards. It stops,
+changing nothing, if a delivery pairs an event and a destination of different
+workspaces, which only a manual write could have made.
+
 ## Dashboard
 
 The Next.js dashboard in `apps/web` shows an overview, events and deliveries with their

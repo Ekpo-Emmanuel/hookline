@@ -377,16 +377,11 @@ describe('bulk replay', () => {
       destinationId: await createDestination(app.db, other),
     };
     const hidden = await dead(theirs);
-    const mine = await pair();
-    const mixed = [
-      await dead({ sourceId: mine.sourceId, destinationId: theirs.destinationId }),
-      await dead({ sourceId: theirs.sourceId, destinationId: mine.destinationId }),
-    ];
 
     for (const filter of [{ destinationId: theirs.destinationId }, { sourceId: theirs.sourceId }]) {
       expect(await bulk({ filter })).toMatchObject({ replayed: 0, hasMore: false });
     }
-    expect(await replayCounts([hidden, ...mixed])).toEqual({ 0: 3 });
+    expect(await replayCounts([hidden])).toEqual({ 0: 1 });
   });
 
   it.each([

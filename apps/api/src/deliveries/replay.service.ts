@@ -5,7 +5,7 @@
  *
  * The delivery keeps its ID, so a destination that already recorded it will skip it.
  */
-import { type Database, deliveries, destinations, events, sources } from '@hookline/db';
+import { type Database, deliveries, events } from '@hookline/db';
 import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import { and, asc, count, eq, lt, sql } from 'drizzle-orm';
 import { DATABASE } from '../database.module.js';
@@ -58,6 +58,7 @@ export class ReplayService {
       .set(replayed)
       .where(
         and(
+          inWorkspace(workspaceId),
           eq(deliveries.id, found.id),
           eq(deliveries.status, 'dead'),
           expectedAttemptCount === undefined
@@ -94,7 +95,7 @@ export class ReplayService {
   ) {
     const deadBefore = await this.cutoff(request.deadBefore);
     const matching = and(
-      ...inWorkspace(workspaceId),
+      inWorkspace(workspaceId),
       ...filterConditions({ ...request.filter, status: 'dead' }),
       lt(deliveries.deadAt, sql`${deadBefore}::timestamptz`),
     );
@@ -114,8 +115,6 @@ export class ReplayService {
               .select({ id: deliveries.id })
               .from(deliveries)
               .innerJoin(events, eq(events.id, deliveries.eventId))
-              .innerJoin(sources, eq(sources.id, events.sourceId))
-              .innerJoin(destinations, eq(destinations.id, deliveries.destinationId))
               .where(matching)
               .orderBy(asc(deliveries.deadAt), asc(deliveries.id))
               .limit(request.limit)
@@ -158,8 +157,6 @@ export class ReplayService {
       .select({ id: deliveries.id })
       .from(deliveries)
       .innerJoin(events, eq(events.id, deliveries.eventId))
-      .innerJoin(sources, eq(sources.id, events.sourceId))
-      .innerJoin(destinations, eq(destinations.id, deliveries.destinationId))
       .where(matching);
     const subquery = (atMost === undefined ? found : found.limit(atMost)).as('matching');
     const [row] = await this.db.select({ total: count() }).from(subquery);

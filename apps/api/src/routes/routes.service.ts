@@ -1,4 +1,4 @@
-import { type Database, routes } from '@hookline/db';
+import { type Database, destinations, routes, sources } from '@hookline/db';
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, eq } from 'drizzle-orm';
 import { DATABASE } from '../database.module.js';
@@ -16,6 +16,11 @@ export class RoutesService {
   constructor(@Inject(DATABASE) private readonly db: Database) {}
 
   async create(workspaceId: string, input: { sourceId: string; destinationId: string }) {
+    // Before the insert: Postgres checks that a route is unique before it checks the
+    // foreign keys, so for two rows of another workspace it would answer that their
+    // route exists. The foreign keys still guard the insert itself.
+    await this.requireOwn(sources, workspaceId, input.sourceId, 'Source');
+    await this.requireOwn(destinations, workspaceId, input.destinationId, 'Destination');
     try {
       const rows = await this.db
         .insert(routes)
@@ -25,6 +30,19 @@ export class RoutesService {
     } catch (error) {
       throw translate(error);
     }
+  }
+
+  private async requireOwn(
+    table: typeof sources | typeof destinations,
+    workspaceId: string,
+    id: string,
+    name: string,
+  ): Promise<void> {
+    const found = await this.db
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.id, id), eq(table.workspaceId, workspaceId)));
+    if (found.length === 0) throw new NotFoundException(`${name} not found`);
   }
 
   async list(workspaceId: string) {

@@ -44,6 +44,7 @@ const sourceValues = () => ({
 });
 
 const eventValues = (sourceId: string, providerEventId: string = randomUUID()) => ({
+  workspaceId: DEFAULT_WORKSPACE_ID,
   sourceId,
   providerEventId,
   eventType: 'invoice.paid',
@@ -67,7 +68,7 @@ async function createDeliveryTarget() {
       })
       .returning(),
   );
-  return { eventId: event.id, destinationId: destination.id };
+  return { workspaceId: DEFAULT_WORKSPACE_ID, eventId: event.id, destinationId: destination.id };
 }
 
 describe('migrations', () => {
@@ -161,6 +162,44 @@ describe('routes', () => {
         .set({ workspaceId: theirs.workspaceId })
         .where(eq(destinations.id, mine.destinationId)),
     ).rejects.toMatchObject(violates('routes_destination_same_workspace_fk'));
+  });
+
+  it.each([
+    ['an event in another workspace than its source', 'event', 'events_source_same_workspace_fk'],
+    [
+      'a delivery to a destination in another workspace',
+      'destination',
+      'deliveries_destination_same_workspace_fk',
+    ],
+    [
+      'a delivery of an event from another workspace',
+      'eventOfOther',
+      'deliveries_event_same_workspace_fk',
+    ],
+  ])('leave no way to store %s', async (_name, attempt, constraint) => {
+    const { mine, theirs } = await createTwoWorkspaces();
+    const eventOf = async (pair: typeof mine) =>
+      one(
+        await db
+          .insert(events)
+          .values({ ...eventValues(pair.sourceId), workspaceId: pair.workspaceId })
+          .returning(),
+      );
+    const write = async () => {
+      if (attempt === 'event') {
+        return db
+          .insert(events)
+          .values({ ...eventValues(theirs.sourceId), workspaceId: mine.workspaceId });
+      }
+      const event = await eventOf(attempt === 'destination' ? mine : theirs);
+      return db.insert(deliveries).values({
+        workspaceId: mine.workspaceId,
+        eventId: event.id,
+        destinationId: (attempt === 'destination' ? theirs : mine).destinationId,
+      });
+    };
+
+    await expect(write()).rejects.toMatchObject(violates(constraint));
   });
 
   it('are unique per source and destination', async () => {

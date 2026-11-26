@@ -50,7 +50,14 @@ export async function createDelivery(
   const event = first(
     await db
       .insert(events)
-      .values({ sourceId: source.id, providerEventId: randomUUID(), eventType, rawBody, headers })
+      .values({
+        workspaceId: DEFAULT_WORKSPACE_ID,
+        sourceId: source.id,
+        providerEventId: randomUUID(),
+        eventType,
+        rawBody,
+        headers,
+      })
       .returning(),
   );
   const destinationId = randomUUID();
@@ -67,8 +74,8 @@ export async function createDelivery(
         })
       : 'not-used',
   });
-  return first(await db.insert(deliveries).values({ eventId: event.id, destinationId }).returning())
-    .id;
+  const delivery = { workspaceId: DEFAULT_WORKSPACE_ID, eventId: event.id, destinationId };
+  return first(await db.insert(deliveries).values(delivery).returning()).id;
 }
 
 export const readDelivery = async (db: Database, deliveryId: string) =>

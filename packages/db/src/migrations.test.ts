@@ -85,6 +85,69 @@ describe('the dead-letter columns migration', () => {
   });
 });
 
+describe('the workspace columns migration', () => {
+  /** Two workspaces, each with one event and its delivery, as stored before. */
+  async function seedBefore(db: TestDatabase['db']) {
+    await migrate(db, { migrationsFolder: migrationsUpTo(9) });
+    await db.execute(sql`INSERT INTO workspaces (name) VALUES ('other')`);
+    await db.execute(sql`
+      WITH s AS (
+        INSERT INTO sources (workspace_id, name, provider, ingest_token_hash)
+        SELECT id, name, 'stripe', name FROM workspaces RETURNING id, workspace_id, name
+      ), d AS (
+        INSERT INTO destinations (workspace_id, name, url, signing_secret_encrypted)
+        SELECT id, name, 'https://example.com/', 'x' FROM workspaces RETURNING id, workspace_id
+      ), e AS (
+        INSERT INTO events (source_id, provider_event_id, event_type, raw_body, headers)
+        SELECT id, name, 't', ''::bytea, '{}' FROM s RETURNING id, source_id
+      )
+      INSERT INTO deliveries (event_id, destination_id)
+      SELECT e.id, d.id FROM e JOIN s ON s.id = e.source_id
+      JOIN d ON d.workspace_id = s.workspace_id`);
+  }
+
+  it("gives each event and delivery its source's workspace", async () => {
+    database = await createTestDatabase({ migrate: false });
+    const { db } = database;
+    await seedBefore(db);
+
+    await runMigrations(db);
+
+    const { rows } = await db.execute(sql`
+      SELECT w.name, count(*)::int AS deliveries,
+             bool_and(e.workspace_id = s.workspace_id
+                      AND x.workspace_id = s.workspace_id) AS matches
+      FROM deliveries x JOIN events e ON e.id = x.event_id
+      JOIN sources s ON s.id = e.source_id JOIN workspaces w ON w.id = x.workspace_id
+      GROUP BY w.name ORDER BY w.name`);
+    expect(rows).toEqual([
+      { name: 'Default', deliveries: 1, matches: true },
+      { name: 'other', deliveries: 1, matches: true },
+    ]);
+  });
+
+  it('stops, changing nothing, if a delivery already crosses workspaces', async () => {
+    database = await createTestDatabase({ migrate: false });
+    const { db } = database;
+    await seedBefore(db);
+    // Possible before this migration, by a manual write only.
+    await db.execute(sql`
+      UPDATE deliveries SET destination_id = (
+        SELECT d.id FROM destinations d JOIN workspaces w ON w.id = d.workspace_id
+        WHERE w.name = 'other')
+      WHERE event_id = (SELECT id FROM events WHERE provider_event_id = 'Default')`);
+
+    await expect(runMigrations(db)).rejects.toMatchObject({
+      cause: { constraint: 'deliveries_destination_same_workspace_fk' },
+    });
+
+    const { rows } = await db.execute(sql`
+      SELECT count(*)::int AS columns FROM information_schema.columns
+      WHERE table_name IN ('events', 'deliveries') AND column_name = 'workspace_id'`);
+    expect(rows).toEqual([{ columns: 0 }]);
+  });
+});
+
 describe('destination circuits', () => {
   it('exist for destinations created before and after the migration', async () => {
     database = await createTestDatabase({ migrate: false });
