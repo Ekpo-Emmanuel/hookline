@@ -2,7 +2,7 @@ import { Controller, HttpCode, Param, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { IngestService } from './ingest.service.js';
 
-/** Authenticated by the provider's signature, not by the admin key. */
+/** Authenticated by the provider's signature, not by a management credential. */
 @Controller('i')
 export class IngestController {
   constructor(private readonly ingestService: IngestService) {}

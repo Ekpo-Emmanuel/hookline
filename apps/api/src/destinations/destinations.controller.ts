@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { AdminGuard } from '../admin.guard.js';
+import { ManagementGuard } from '../management.guard.js';
 import { nameField, parseInput, uuid } from '../validation.js';
 import { WorkspaceId } from '../workspace.js';
 import { DestinationsService } from './destinations.service.js';
@@ -8,7 +8,7 @@ import { DestinationsService } from './destinations.service.js';
 const createDestination = z.strictObject({ name: nameField, url: z.string() });
 
 @Controller('destinations')
-@UseGuards(AdminGuard)
+@UseGuards(ManagementGuard)
 export class DestinationsController {
   constructor(private readonly destinationsService: DestinationsService) {}
 

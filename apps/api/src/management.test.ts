@@ -24,7 +24,7 @@ interface Created {
 }
 
 async function create(path: string, body: unknown): Promise<Created> {
-  const response = await app.admin('POST', path, body);
+  const response = await app.call('POST', path, body);
   expect(response.status).toBe(201);
   return response.body as Created;
 }
@@ -39,7 +39,7 @@ const decryptSourceSecret = (stored: string, rowId: string) =>
     rowId,
   });
 
-describe('admin access', () => {
+describe('management access', () => {
   it.each([
     ['GET', '/sources'],
     ['POST', '/sources'],
@@ -50,8 +50,8 @@ describe('admin access', () => {
     ['POST', '/routes'],
     ['DELETE', `/routes/${randomUUID()}`],
   ])('is required for %s %s', async (method, path) => {
-    const missing = await app.admin(method, path, undefined, null);
-    const wrong = await app.admin(method, path, undefined, `Bearer ${'x'.repeat(64)}`);
+    const missing = await app.call(method, path, undefined, null);
+    const wrong = await app.call(method, path, undefined, `Bearer ${'x'.repeat(64)}`);
 
     expect([missing.status, wrong.status]).toEqual([401, 401]);
   });
@@ -68,7 +68,7 @@ describe('sources', () => {
     expect(stored.workspaceId).toBe(DEFAULT_WORKSPACE_ID);
     expect(JSON.stringify(stored)).not.toContain(token);
 
-    const list = await app.admin('GET', '/sources');
+    const list = await app.call('GET', '/sources');
     expect(list.text).not.toContain(token);
     expect(list.text).not.toContain(stored.ingestTokenHash);
   });
@@ -86,7 +86,7 @@ describe('sources', () => {
       'plain-github-secret',
     );
 
-    const list = await app.admin('GET', '/sources');
+    const list = await app.call('GET', '/sources');
     expect(list.text).not.toContain('plain-github-secret');
     expect(list.text).not.toContain(stored.signingSecretEncrypted);
   });
@@ -96,7 +96,7 @@ describe('sources', () => {
     expect(created).toMatchObject({ hasSigningSecret: false });
     expect((await storedSource(created.id)).signingSecretEncrypted).toBeNull();
 
-    const response = await app.admin('PUT', `/sources/${created.id.toUpperCase()}/signing-secret`, {
+    const response = await app.call('PUT', `/sources/${created.id.toUpperCase()}/signing-secret`, {
       signingSecret: 'whsec_later',
     });
 
@@ -108,7 +108,7 @@ describe('sources', () => {
   });
 
   it('return 404 when setting the secret of an unknown source', async () => {
-    const response = await app.admin('PUT', `/sources/${randomUUID()}/signing-secret`, {
+    const response = await app.call('PUT', `/sources/${randomUUID()}/signing-secret`, {
       signingSecret: 'whsec_x',
     });
 
@@ -124,11 +124,11 @@ describe('sources', () => {
     ['a workspace ID', { name: 'a', provider: 'stripe', workspaceId: randomUUID() }],
     ['no body', undefined],
   ])('reject %s', async (_name, body) => {
-    expect((await app.admin('POST', '/sources', body)).status).toBe(400);
+    expect((await app.call('POST', '/sources', body)).status).toBe(400);
   });
 
   it('do not echo a rejected secret', async () => {
-    const response = await app.admin('POST', '/sources', {
+    const response = await app.call('POST', '/sources', {
       name: 'a',
       provider: 'stripe',
       signingSecret: ' do-not-echo ',
@@ -158,7 +158,7 @@ describe('destinations', () => {
       }),
     ).toBe(created.signingSecret);
 
-    const list = await app.admin('GET', '/destinations');
+    const list = await app.call('GET', '/destinations');
     expect(list.text).not.toContain(created.signingSecret);
     expect(list.text).not.toContain(stored.signingSecretEncrypted);
   });
@@ -168,7 +168,7 @@ describe('destinations', () => {
     async (url) => {
       const before = await app.db.select().from(destinations);
 
-      const response = await app.admin('POST', '/destinations', { name: 'bad', url });
+      const response = await app.call('POST', '/destinations', { name: 'bad', url });
 
       expect(response.status).toBe(400);
       expect(await app.db.select().from(destinations)).toHaveLength(before.length);
@@ -191,27 +191,27 @@ describe('routes', () => {
 
     const created = await create('/routes', pair);
 
-    expect((await app.admin('GET', '/routes')).text).toContain(created.id);
-    expect((await app.admin('DELETE', `/routes/${created.id}`)).status).toBe(204);
-    expect((await app.admin('GET', '/routes')).text).not.toContain(created.id);
-    expect((await app.admin('DELETE', `/routes/${created.id}`)).status).toBe(404);
+    expect((await app.call('GET', '/routes')).text).toContain(created.id);
+    expect((await app.call('DELETE', `/routes/${created.id}`)).status).toBe(204);
+    expect((await app.call('GET', '/routes')).text).not.toContain(created.id);
+    expect((await app.call('DELETE', `/routes/${created.id}`)).status).toBe(404);
   });
 
   it('return 409 for a repeated route', async () => {
     const pair = await createPair();
     await create('/routes', pair);
 
-    expect((await app.admin('POST', '/routes', pair)).status).toBe(409);
+    expect((await app.call('POST', '/routes', pair)).status).toBe(409);
   });
 
   it.each(['sourceId', 'destinationId'])('return 404 for an unknown %s', async (field) => {
     const pair = { ...(await createPair()), [field]: randomUUID() };
 
-    expect((await app.admin('POST', '/routes', pair)).status).toBe(404);
+    expect((await app.call('POST', '/routes', pair)).status).toBe(404);
   });
 
   it('reject an ID that is not a UUID', async () => {
-    expect((await app.admin('DELETE', '/routes/1')).status).toBe(400);
+    expect((await app.call('DELETE', '/routes/1')).status).toBe(400);
   });
 });
 
@@ -219,7 +219,7 @@ describe('delivery-loop protection', () => {
   it("rejects a destination on Hookline's own host and stores nothing", async () => {
     const before = await app.db.select().from(destinations);
 
-    const response = await app.admin('POST', '/destinations', {
+    const response = await app.call('POST', '/destinations', {
       name: 'loop',
       url: `${app.config.publicBaseUrl}/i/some-token`,
     });

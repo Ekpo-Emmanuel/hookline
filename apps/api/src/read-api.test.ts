@@ -29,7 +29,7 @@ interface Page {
 }
 
 async function get<T = Page>(path: string): Promise<T> {
-  const response = await app.admin('GET', path);
+  const response = await app.call('GET', path);
   expect(response.status, response.text).toBe(200);
   return response.body as T;
 }
@@ -112,7 +112,7 @@ describe('delivery pagination', () => {
         ? content
         : Buffer.from(JSON.stringify({ ...content, id: randomUUID() })).toString('base64url');
 
-    expect((await app.admin('GET', `/deliveries?cursor=${cursor}`)).status).toBe(400);
+    expect((await app.call('GET', `/deliveries?cursor=${cursor}`)).status).toBe(400);
   });
 });
 
@@ -182,7 +182,7 @@ describe('delivery filters', () => {
     'status=dead&status=pending',
     'eventType=a%00b',
   ])('refuse %s', async (query) => {
-    expect((await app.admin('GET', `/deliveries?${query}`)).status).toBe(400);
+    expect((await app.call('GET', `/deliveries?${query}`)).status).toBe(400);
   });
 });
 
@@ -211,8 +211,8 @@ describe('delivery detail', () => {
   });
 
   it('returns 404 for an unknown delivery and 400 for a bad ID', async () => {
-    expect((await app.admin('GET', `/deliveries/${randomUUID()}`)).status).toBe(404);
-    expect((await app.admin('GET', '/deliveries/1')).status).toBe(400);
+    expect((await app.call('GET', `/deliveries/${randomUUID()}`)).status).toBe(404);
+    expect((await app.call('GET', '/deliveries/1')).status).toBe(400);
   });
 });
 
@@ -248,7 +248,7 @@ describe('delivery counts', () => {
     ['only a from 8 days ago', () => `from=${daysAgo(8)}`, 400],
     ['a year', () => 'from=2025-06-01T00:00:00Z&to=2026-06-01T00:00:00Z', 400],
   ])('limit the window: %s', async (_name, query, status) => {
-    expect((await app.admin('GET', `/deliveries/stats?${query()}`)).status).toBe(status);
+    expect((await app.call('GET', `/deliveries/stats?${query()}`)).status).toBe(status);
   });
 
   it.each([
@@ -256,7 +256,7 @@ describe('delivery counts', () => {
     'from=2026-06-02T00:00:00Z&to=2026-06-01T00:00:00Z',
     'status=dead',
   ])('refuse %s', async (query) => {
-    expect((await app.admin('GET', `/deliveries/stats?${query}`)).status).toBe(400);
+    expect((await app.call('GET', `/deliveries/stats?${query}`)).status).toBe(400);
   });
 });
 
@@ -282,7 +282,7 @@ describe('events', () => {
     expect(ids(await get(`/events?sourceId=${sourceId}&to=2026-02-02T00:00:00Z`))).toEqual([
       special,
     ]);
-    const list = await app.admin('GET', `/events?sourceId=${sourceId}`);
+    const list = await app.call('GET', `/events?sourceId=${sourceId}`);
     expect(list.text).not.toContain('rawBody');
     expect(list.text).not.toContain('x-test');
   });
@@ -313,8 +313,8 @@ describe('workspace scope', () => {
     };
     const theirEvent = await createEvent(app.db, theirs);
     const hidden = await createDelivery(app.db, { ...theirs, eventId: theirEvent });
-    expect((await app.admin('GET', `/deliveries/${hidden}`)).status).toBe(404);
-    expect((await app.admin('GET', `/events/${theirEvent}`)).status).toBe(404);
+    expect((await app.call('GET', `/deliveries/${hidden}`)).status).toBe(404);
+    expect((await app.call('GET', `/events/${theirEvent}`)).status).toBe(404);
     expect(ids(await get(`/deliveries?destinationId=${theirs.destinationId}`))).toEqual([]);
     expect(ids(await get(`/deliveries?sourceId=${theirs.sourceId}`))).toEqual([]);
     expect(ids(await get(`/events?sourceId=${theirs.sourceId}`))).toEqual([]);
@@ -330,9 +330,9 @@ describe('workspace scope', () => {
   });
 
   it.each(['/deliveries', '/deliveries/stats', '/events', `/events/${randomUUID()}`])(
-    'requires the admin key for %s',
+    'requires a credential for %s',
     async (path) => {
-      expect((await app.admin('GET', path, undefined, null)).status).toBe(401);
+      expect((await app.call('GET', path, undefined, null)).status).toBe(401);
     },
   );
 });

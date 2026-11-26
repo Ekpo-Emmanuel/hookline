@@ -10,6 +10,7 @@ const MANAGEMENT_PATHS = [
   '/deliveries',
   '/events',
   '/dashboard',
+  '/api-keys',
 ];
 
 export function configureBodyParsing(app: INestApplication, config: Config): void {

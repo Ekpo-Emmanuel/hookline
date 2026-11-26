@@ -1,7 +1,7 @@
 import { sourceProvider } from '@hookline/db';
 import { Body, Controller, Get, HttpCode, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { AdminGuard } from '../admin.guard.js';
+import { ManagementGuard } from '../management.guard.js';
 import { nameField, parseInput, secretField, uuid } from '../validation.js';
 import { WorkspaceId } from '../workspace.js';
 import { SourcesService } from './sources.service.js';
@@ -15,7 +15,7 @@ const createSource = z.strictObject({
 const setSigningSecret = z.strictObject({ signingSecret: secretField });
 
 @Controller('sources')
-@UseGuards(AdminGuard)
+@UseGuards(ManagementGuard)
 export class SourcesController {
   constructor(private readonly sourcesService: SourcesService) {}
 

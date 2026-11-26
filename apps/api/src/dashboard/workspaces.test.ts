@@ -27,7 +27,7 @@ const token = async (claims: TokenClaims, key = app.dashboardPrivateKey) =>
   `Bearer ${await signDashboardToken(key, claims)}`;
 
 async function ask(userId: string, body?: unknown) {
-  return app.admin(
+  return app.call(
     'POST',
     '/dashboard/workspace',
     body,
@@ -42,7 +42,7 @@ async function workspaceOf(userId: string): Promise<string> {
 }
 
 const sources = async (userId: string, workspaceId: string) =>
-  app.admin(
+  app.call(
     'GET',
     '/sources',
     undefined,
@@ -117,13 +117,13 @@ describe('POST /dashboard/workspace', () => {
     const userId = await createUser(app.db);
     const refused = [
       null,
-      `Bearer ${app.config.adminApiKey}`,
+      `Bearer ${app.apiKey}`,
       await token({ purpose: 'management', userId, workspaceId: DEFAULT_WORKSPACE_ID }),
       await token({ purpose: 'onboarding', userId }, generateKeyPairSync('ed25519').privateKey),
     ];
 
     for (const authorization of refused) {
-      const response = await app.admin('POST', '/dashboard/workspace', undefined, authorization);
+      const response = await app.call('POST', '/dashboard/workspace', undefined, authorization);
       expect(response.status).toBe(401);
     }
   });
@@ -144,7 +144,7 @@ describe("a user's token on the management API", () => {
     const userId = await createUser(app.db);
     await workspaceOf(userId);
 
-    const response = await app.admin(
+    const response = await app.call(
       'GET',
       '/sources',
       undefined,
@@ -159,7 +159,7 @@ describe("a user's token on the management API", () => {
     const workspaceId = await workspaceOf(userId);
     const without = await startTestApp({ DASHBOARD_TOKEN_PUBLIC_KEY: '' });
     try {
-      const response = await without.admin(
+      const response = await without.call(
         'GET',
         '/sources',
         undefined,

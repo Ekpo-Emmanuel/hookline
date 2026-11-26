@@ -46,7 +46,7 @@ authUrl.username = authLogin.name;
 authUrl.password = authLogin.password;
 
 async function create<T = { id: string }>(path: string, body?: unknown): Promise<T> {
-  const response = await app.admin('POST', path, body);
+  const response = await app.call('POST', path, body);
   if (response.status >= 300) {
     throw new Error(`${path}: ${String(response.status)} ${response.text}`);
   }
@@ -167,7 +167,7 @@ await new Promise<void>((resolve) => control.listen(0, '127.0.0.1', resolve));
 process.stdout.write(
   `E2E_STACK ${JSON.stringify({
     apiUrl: app.baseUrl,
-    adminKey: app.config.adminApiKey,
+    apiKey: app.apiKey,
     authDatabaseUrl: authUrl.toString(),
     dashboardPrivateKey: app.dashboardPrivateKey
       .export({ format: 'der', type: 'pkcs8' })

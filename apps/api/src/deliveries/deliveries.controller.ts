@@ -10,7 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { AdminGuard } from '../admin.guard.js';
+import { ManagementGuard } from '../management.guard.js';
 import { exactTimeField, limitField, timeField } from '../pagination.js';
 import { parseInput, uuid } from '../validation.js';
 import { WorkspaceId } from '../workspace.js';
@@ -71,7 +71,7 @@ const replayMany = z.strictObject({
 });
 
 @Controller('deliveries')
-@UseGuards(AdminGuard)
+@UseGuards(ManagementGuard)
 export class DeliveriesController {
   constructor(
     private readonly deliveriesService: DeliveriesService,

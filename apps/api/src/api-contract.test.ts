@@ -20,7 +20,7 @@ beforeAll(async () => {
   app = await startTestApp();
   const sourceId = await createSource(app.db);
   const destinationId = await createDestination(app.db);
-  const route = await app.admin('POST', '/routes', { sourceId, destinationId });
+  const route = await app.call('POST', '/routes', { sourceId, destinationId });
   expect(route.status, route.text).toBe(201);
   // An open and paused circuit, so that its times are not all null.
   await app.db
@@ -58,7 +58,7 @@ beforeAll(async () => {
       durationMs: 12,
     },
   ]);
-  const delivery = await app.admin('GET', `/deliveries/${deliveryId}`);
+  const delivery = await app.call('GET', `/deliveries/${deliveryId}`);
   eventId = (delivery.body as { eventId: string }).eventId;
 });
 
@@ -67,7 +67,7 @@ afterAll(async () => {
 });
 
 async function expectMatch(path: string, schema: z.ZodType) {
-  const response = await app.admin('GET', path);
+  const response = await app.call('GET', path);
   expect(response.status, response.text).toBe(200);
   expect(schema.parse(response.body)).toEqual(response.body);
   return response.body;
@@ -111,7 +111,7 @@ describe('the read responses match the schemas', () => {
       schema: z.ZodType,
       body?: unknown,
     ) => {
-      const response = await app.admin(method, path, body);
+      const response = await app.call(method, path, body);
       expect(response.status, response.text).toBe(status);
       expect(schema.parse(response.body)).toEqual(response.body);
       return response.body as { id: string; deadBefore: string };

@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
-import { AdminGuard } from './admin.guard.js';
+import { ApiKeysController } from './api-keys/api-keys.controller.js';
+import { ApiKeysService } from './api-keys/api-keys.service.js';
+import { ManagementGuard, SignedInUserGuard } from './management.guard.js';
 import { DashboardController } from './dashboard/dashboard.controller.js';
 import { OnboardingGuard } from './dashboard/onboarding.guard.js';
 import { WorkspacesService } from './dashboard/workspaces.service.js';
@@ -23,9 +25,10 @@ import { SourcesService } from './sources/sources.service.js';
     EventsController,
     DeliveriesController,
     DashboardController,
+    ApiKeysController,
   ],
   providers: [
-    AdminGuard,
+    ManagementGuard,
     OnboardingGuard,
     WorkspacesService,
     SourcesService,
@@ -34,6 +37,8 @@ import { SourcesService } from './sources/sources.service.js';
     EventsService,
     DeliveriesService,
     ReplayService,
+    SignedInUserGuard,
+    ApiKeysService,
   ],
 })
 export class ManagementModule {}

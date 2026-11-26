@@ -36,7 +36,7 @@ interface Destination {
 }
 
 async function act(id: string, action: 'pause' | 'resume'): Promise<Destination> {
-  const response = await app.admin('POST', `/destinations/${id}/${action}`);
+  const response = await app.call('POST', `/destinations/${id}/${action}`);
   expect(response.status, response.text).toBe(200);
   return response.body as Destination;
 }
@@ -55,7 +55,7 @@ const openCircuit = (destinationId: string) =>
 
 describe('pause and resume', () => {
   it('show a new destination as closed and not paused', async () => {
-    const response = await app.admin('POST', '/destinations', {
+    const response = await app.call('POST', '/destinations', {
       name: 'new',
       url: 'https://example.com/hook',
     });
@@ -128,7 +128,7 @@ describe('pause and resume', () => {
     const id = await createDestination(app.db);
     await act(id, 'pause');
 
-    const list = await app.admin('GET', '/destinations');
+    const list = await app.call('GET', '/destinations');
 
     const found = (list.body as Destination[]).find((destination) => destination.id === id);
     expect(found?.circuit.pausedAt).not.toBeNull();
@@ -137,7 +137,7 @@ describe('pause and resume', () => {
   });
 
   it.each(['pause', 'resume'])(
-    "%s needs the admin key and cannot reach another workspace's destination",
+    "%s needs a credential and cannot reach another workspace's destination",
     async (action) => {
       const other = await createWorkspace(app.db);
       const theirs = await createDestination(app.db, other);
@@ -152,12 +152,12 @@ describe('pause and resume', () => {
       const before = await read();
 
       for (const id of [theirs, randomUUID()]) {
-        expect((await app.admin('POST', `/destinations/${id}/${action}`)).status).toBe(404);
+        expect((await app.call('POST', `/destinations/${id}/${action}`)).status).toBe(404);
       }
       expect(
-        (await app.admin('POST', `/destinations/${theirs}/${action}`, undefined, null)).status,
+        (await app.call('POST', `/destinations/${theirs}/${action}`, undefined, null)).status,
       ).toBe(401);
-      expect((await app.admin('POST', `/destinations/1/${action}`)).status).toBe(400);
+      expect((await app.call('POST', `/destinations/1/${action}`)).status).toBe(400);
       expect(await read()).toEqual(before);
     },
   );

@@ -10,7 +10,6 @@ const config = loadConfig({
   DATABASE_URL: 'postgres://localhost/unused',
   // Nothing listens here. The queue must not stop the application from booting.
   REDIS_URL: 'redis://127.0.0.1:1',
-  ADMIN_API_KEY: randomBytes(32).toString('hex'),
   SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   PUBLIC_BASE_URL: 'http://localhost:3000',
 });
