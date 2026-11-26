@@ -4,6 +4,7 @@
  * dropping a filter would show more than was asked for.
  */
 import { DELIVERY_STATUSES } from '@hookline/shared/api';
+import type { ReplayFilter } from './action-input';
 
 export type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -70,6 +71,23 @@ export function parseDeliveryQuery(params: SearchParams): ListQuery {
   // The dead-letter queue is ordered by the time of death.
   if (query.values['status'] === 'dead') query.api.set('sort', 'died');
   return query;
+}
+
+const REPLAY_FIELDS = ['sourceId', 'destinationId', 'eventType', 'from', 'to'] as const;
+
+/**
+ * The bulk replay filter for what the dead-letter queue shows: every condition in the
+ * address, so that it replays nothing that the list leaves out. Nothing without a
+ * condition, or if any value is unusable.
+ */
+export function bulkReplayFilter(query: ListQuery): ReplayFilter | undefined {
+  if (query.values['status'] !== 'dead' || query.invalid.length > 0) return undefined;
+  const filter: Partial<Record<(typeof REPLAY_FIELDS)[number], string>> = {};
+  for (const name of REPLAY_FIELDS) {
+    const value = query.api.get(name);
+    if (value !== null) filter[name] = value;
+  }
+  return Object.keys(filter).length > 0 ? filter : undefined;
 }
 
 export function hrefWith(path: string, values: Record<string, string>): string {

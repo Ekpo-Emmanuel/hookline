@@ -1,5 +1,5 @@
 /**
- * What the management API answers to reads. The dashboard validates responses against
+ * What the management API answers. The dashboard validates responses against
  * these, and the API's contract test checks real responses against them. A field that
  * the API adds is dropped by parsing, which that test reports.
  *
@@ -135,6 +135,33 @@ export const eventDetailSchema = eventSummary.extend({
     }),
   ),
   moreDeliveries: z.boolean(),
+});
+
+// Answers to writes.
+
+/** The only response that ever holds the ingest URL. */
+export const createdSourceSchema = sourceSchema.extend({ ingestUrl: z.string() });
+
+/** The only response that ever holds the destination's signing secret. */
+export const createdDestinationSchema = destinationSchema.extend({ signingSecret: z.string() });
+
+export const replayedDeliverySchema = deliverySummary.extend({
+  destinationName: z.string(),
+  destinationUrl: z.string(),
+});
+
+export const replayPreviewSchema = z.object({
+  dryRun: z.literal(true),
+  /** Send it back with the replay, so that nothing dying later is included. */
+  deadBefore: z.string(),
+  matched: count,
+});
+
+export const replayBatchSchema = z.object({
+  dryRun: z.literal(false),
+  deadBefore: z.string(),
+  replayed: count,
+  hasMore: z.boolean(),
 });
 
 export type Source = z.infer<typeof sourceSchema>;

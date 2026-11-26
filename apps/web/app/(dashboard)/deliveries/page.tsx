@@ -1,4 +1,5 @@
 import { DELIVERY_STATUSES } from '@hookline/shared/api';
+import { BulkReplay } from '@/components/actions/replay';
 import { AutoRefresh } from '@/components/auto-refresh';
 import {
   EmptyState,
@@ -21,7 +22,13 @@ import {
 import { getDeliveries, getDestinations, getSources } from '@/lib/api';
 import { requireSession } from '@/lib/auth';
 import { nameLookup } from '@/lib/format';
-import { hasFilters, pageHref, parseDeliveryQuery, type SearchParams } from '@/lib/query';
+import {
+  bulkReplayFilter,
+  hasFilters,
+  pageHref,
+  parseDeliveryQuery,
+  type SearchParams,
+} from '@/lib/query';
 import { showsPending } from '@/lib/refresh-rules';
 import { visible } from '@/lib/untrusted';
 
@@ -44,6 +51,7 @@ export default async function DeliveriesPage({
   const destinationName = nameLookup(destinationRows);
   const dead = query.values['status'] === 'dead';
   const newest = query.values['cursor'] === undefined;
+  const replayFilter = bulkReplayFilter(query);
 
   return (
     <>
@@ -81,6 +89,19 @@ export default async function DeliveriesPage({
           { kind: 'time', name: 'to', label: 'Created before (UTC)' },
         ]}
       />
+
+      {dead && query.invalid.length === 0 && (
+        <div className="mb-4">
+          {replayFilter === undefined ? (
+            <p className="text-xs text-muted-foreground">
+              To replay in bulk, apply at least one filter besides the status.
+            </p>
+          ) : (
+            // Keyed by the filter, so that a preview is only ever confirmed against it.
+            <BulkReplay key={JSON.stringify(replayFilter)} filter={replayFilter} />
+          )}
+        </div>
+      )}
 
       {deliveries === undefined && (
         <p role="alert" className="text-sm text-destructive">
