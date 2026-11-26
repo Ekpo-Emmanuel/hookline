@@ -1,5 +1,5 @@
-/** Login, the policy, untrusted data, and axe-core on the main pages. */
-import { api, expect, expectAccessible, signIn, stack, test } from './fixtures';
+/** Signing in, the policy, untrusted data, and axe-core on the main pages. */
+import { api, expect, expectAccessible, signIn, stack, test, trySignIn } from './fixtures';
 
 test('the policy check itself catches a violation', async ({ page, problems }) => {
   await page.goto('/login');
@@ -19,22 +19,64 @@ test('nothing is shown without a session', async ({ page, baseURL }) => {
     await page.goto(path);
     await expect(page).toHaveURL(/\/login$/);
   }
-  // Sent from here: a browser refuses to store a __Host- cookie for an http address.
-  const forged = `v1.${String(Math.floor(Date.now() / 1000) + 600)}.${'a'.repeat(43)}`;
+  // A made-up cookie gets past the proxy, which does not judge it. The page does, and
+  // because pages stream, the refusal comes inside a 200.
   const response = await fetch(`${baseURL ?? ''}/destinations`, {
-    headers: { cookie: `__Host-hookline_session=${forged}` },
+    headers: { cookie: '__Secure-hookline.session_token=made-up.signature' },
     redirect: 'manual',
   });
-  expect(response.status).toBe(307);
-  expect(response.headers.get('location')).toBe('/login');
+  const body = await response.text();
+  expect(body).not.toContain('Always fails');
+  expect(body).not.toContain(stack().seed.bulk.destinationId);
+});
+
+for (const person of ['unlisted', 'unverified'] as const) {
+  test(`the ${person} GitHub account is turned away`, async ({ page, context }) => {
+    await trySignIn(page, person);
+
+    await expect(page).toHaveURL(/\/login\?error=/);
+    await expect(page.getByRole('alert').filter({ hasText: 'did not succeed' })).toBeVisible();
+    expect((await context.cookies()).map((cookie) => cookie.name)).not.toContain(
+      '__Secure-hookline.session_token',
+    );
+    await page.goto('/events');
+    await expect(page).toHaveURL(/\/login$/);
+  });
+}
+
+test('another user gets an empty workspace of their own', async ({ page }) => {
+  // The owner first, whose workspace holds the seeded data.
+  await signIn(page);
+  await page.goto('/destinations');
+  await expect(page.getByRole('cell', { name: 'Always fails' }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await signIn(page, 'second');
+
+  for (const path of ['/destinations', '/sources', '/routes', '/events', '/deliveries']) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /^Loading$/ })).toHaveCount(0);
+    await expect(page.getByText('Always fails')).toHaveCount(0);
+  }
+  await page.goto(`/deliveries/${stack().seed.replayOne.deliveryId}`);
+  await expect(page.getByText('Not found').first()).toBeVisible();
+});
+
+test('signing out ends the session, even for a copy of its cookie', async ({ page, context }) => {
+  await signIn(page);
+  const copied = await context.cookies();
+
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await context.addCookies(copied);
+  await page.goto('/destinations');
+
+  await expect(page).toHaveURL(/\/login$/);
 });
 
 test('sign in and out, with the theme switched after client navigations', async ({ page }) => {
-  await page.goto('/login');
-  await page.getByLabel('Password').fill('not-the-password-at-all');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByText('Wrong password')).toBeVisible();
-
   await signIn(page);
   await expect(page.locator('html')).toHaveClass(/\blight\b/);
   // A policy violation here would mean that something styles the page with the nonce of
@@ -77,9 +119,8 @@ for (const theme of ['light', 'dark'] as const) {
 
     await page.goto('/login');
     await expectAccessible(page, 'login');
-    await page.getByLabel('Password').fill('not-the-password-at-all');
-    await page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(page.getByText('Wrong password')).toBeVisible();
+    await page.goto('/login?error=anything');
+    await expect(page.getByRole('alert').filter({ hasText: 'did not succeed' })).toBeVisible();
     await expectAccessible(page, 'login with an error');
     await signIn(page);
     await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));

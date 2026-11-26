@@ -4,10 +4,12 @@
  */
 import { AxeBuilder } from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
+import type { PEOPLE } from './people.mjs';
 import type { Stack } from './stack';
 
 export const stack = () => JSON.parse(process.env['E2E_STACK'] ?? '') as Stack;
-export const password = () => process.env['E2E_PASSWORD'] ?? '';
+export const dashboardSecrets = () =>
+  JSON.parse(process.env['E2E_DASHBOARD_SECRETS'] ?? '[]') as string[];
 
 export const test = base.extend<{ problems: string[] }>({
   problems: [
@@ -42,10 +44,30 @@ export const test = base.extend<{ problems: string[] }>({
 
 export { expect };
 
-export async function signIn(page: Page): Promise<void> {
+export type Person = keyof typeof PEOPLE;
+
+/**
+ * Presses the button and answers as GitHub's consent page would for this person: it
+ * sends the browser back with a code, which here is the person's name.
+ */
+export async function trySignIn(page: Page, person: Person): Promise<void> {
+  const github = 'https://github.com/login/oauth/authorize**';
+  await page.route(github, async (route) => {
+    const asked = new URL(route.request().url());
+    const back = new URL(asked.searchParams.get('redirect_uri') ?? '');
+    back.searchParams.set('code', person);
+    back.searchParams.set('state', asked.searchParams.get('state') ?? '');
+    await route.fulfill({ status: 302, headers: { location: back.href } });
+  });
   await page.goto('/login');
-  await page.getByLabel('Password').fill(password());
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in with GitHub' }).click();
+  // Back from GitHub: either in, or at the login page with an error.
+  await page.waitForURL((url) => url.pathname === '/' || url.searchParams.has('error'));
+  await page.unroute(github);
+}
+
+export async function signIn(page: Page, person: Person = 'owner'): Promise<void> {
+  await trySignIn(page, person);
   await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
 }
 

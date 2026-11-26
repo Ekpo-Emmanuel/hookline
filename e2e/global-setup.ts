@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ALLOWED_IDS } from './people.mjs';
 import type { Stack } from './stack';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -38,8 +39,8 @@ export default async function globalSetup() {
     });
   });
 
-  const password = randomBytes(18).toString('base64url');
-  const sessionSecret = randomBytes(32).toString('base64url');
+  const authSecret = randomBytes(32).toString('base64url');
+  const clientSecret = randomBytes(20).toString('hex');
   mkdirSync(`${root}/e2e/.results-server`, { recursive: true });
   const logFile = `${root}/e2e/.results-server/dashboard.log`;
   const log = createWriteStream(logFile);
@@ -47,7 +48,17 @@ export default async function globalSetup() {
   const next = createRequire(`${web}/package.json`).resolve('next/dist/bin/next');
   const server = spawn(
     process.execPath,
-    [next, 'start', '--hostname', '127.0.0.1', '--port', String(PORT)],
+    [
+      // GitHub is faked inside this server only.
+      '--import',
+      pathToFileURL(`${root}/e2e/fake-github.mjs`).href,
+      next,
+      'start',
+      '--hostname',
+      '127.0.0.1',
+      '--port',
+      String(PORT),
+    ],
     {
       cwd: web,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -55,9 +66,13 @@ export default async function globalSetup() {
         ...process.env,
         NEXT_TELEMETRY_DISABLED: '1',
         HOOKLINE_API_URL: details.apiUrl,
-        ADMIN_API_KEY: details.adminKey,
-        DASHBOARD_PASSWORD: password,
-        DASHBOARD_SESSION_SECRET: sessionSecret,
+        DASHBOARD_TOKEN_PRIVATE_KEY: details.dashboardPrivateKey,
+        AUTH_DATABASE_URL: details.authDatabaseUrl,
+        BETTER_AUTH_SECRET: authSecret,
+        BETTER_AUTH_URL: `http://127.0.0.1:${String(PORT)}`,
+        GITHUB_CLIENT_ID: 'e2e-client-id',
+        GITHUB_CLIENT_SECRET: clientSecret,
+        ALLOWED_GITHUB_IDS: ALLOWED_IDS,
       },
     },
   );
@@ -83,7 +98,14 @@ export default async function globalSetup() {
   }
 
   process.env['E2E_STACK'] = JSON.stringify(details);
-  process.env['E2E_PASSWORD'] = password;
+  // To look for in the log: none may ever be there.
+  process.env['E2E_DASHBOARD_SECRETS'] = JSON.stringify([
+    authSecret,
+    clientSecret,
+    details.dashboardPrivateKey,
+    new URL(details.authDatabaseUrl).password,
+    'fake-token-',
+  ]);
   process.env['E2E_DASHBOARD_LOG'] = logFile;
   return stop;
 }

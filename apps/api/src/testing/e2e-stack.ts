@@ -5,9 +5,10 @@
  *
  * The control port lets a test change a delivery behind a page's back.
  */
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { createAuthLogin, createDatabase } from '@hookline/db';
 import { testRedisUrl } from '@hookline/queue/testing';
 import { loadConfig } from '@hookline/worker/config';
 import { startDeliveryRuntime } from '@hookline/worker/runtime';
@@ -29,8 +30,20 @@ const targets = {
   NODE_ENV: 'test',
   DELIVERY_ALLOWED_PRIVATE_TARGETS: `${good.target},${bad.target}`,
 };
-const app = await startTestApp(targets);
+// The made-up GitHub ID of the owner in e2e/people.mjs, which this cannot import.
+const app = await startTestApp({ ...targets, DEFAULT_WORKSPACE_OWNER_GITHUB_ID: '3000001' });
 await app.queueReady();
+
+// The dashboard's database login, made for this run only and dropped at the end. Roles
+// belong to the whole server, so no real one is touched.
+const authLogin = {
+  name: `test_e2e_${randomBytes(6).toString('hex')}`,
+  password: randomBytes(24).toString('hex'),
+};
+await createAuthLogin(app.config.databaseUrl, authLogin);
+const authUrl = new URL(app.config.databaseUrl);
+authUrl.username = authLogin.name;
+authUrl.password = authLogin.password;
 
 async function create<T = { id: string }>(path: string, body?: unknown): Promise<T> {
   const response = await app.admin('POST', path, body);
@@ -155,6 +168,10 @@ process.stdout.write(
   `E2E_STACK ${JSON.stringify({
     apiUrl: app.baseUrl,
     adminKey: app.config.adminApiKey,
+    authDatabaseUrl: authUrl.toString(),
+    dashboardPrivateKey: app.dashboardPrivateKey
+      .export({ format: 'der', type: 'pkcs8' })
+      .toString('base64'),
     controlUrl: `http://127.0.0.1:${String((control.address() as AddressInfo).port)}`,
     receiverUrl: good.url,
     seed: {
@@ -174,6 +191,9 @@ await new Promise((resolve) => {
 control.close();
 await worker.stop();
 await app.stop();
+const { pool } = createDatabase(process.env['DATABASE_URL'] ?? '', { max: 1 });
+await pool.query(`DROP ROLE ${authLogin.name}`);
+await pool.end();
 await good.close();
 await bad.close();
 process.exit(0);
