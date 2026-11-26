@@ -37,7 +37,7 @@ export function FilterForm({
         </label>
       ))}
       <Button type="submit">Apply</Button>
-      <Link href={path} className={buttonVariants({ variant: 'ghost' })}>
+      <Link prefetch={false} href={path} className={buttonVariants({ variant: 'ghost' })}>
         Clear
       </Link>
     </form>
@@ -47,7 +47,7 @@ export function FilterForm({
 function Control({ field, value }: Readonly<{ field: FilterField; value: string }>) {
   if (field.kind === 'select') {
     return (
-      <NativeSelect name={field.name} defaultValue={value}>
+      <NativeSelect name={field.name} defaultValue={value} className="max-w-56">
         <NativeSelectOption value="">Any</NativeSelectOption>
         {field.choices.map((choice) => (
           <NativeSelectOption key={choice.value} value={choice.value}>

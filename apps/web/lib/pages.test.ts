@@ -39,6 +39,13 @@ describe('untrusted data', () => {
       .map((file) => `${folder}/${file.replaceAll('\\', '/')}`),
   );
 
+  it.each(sources)('stays out of prefetching: every link in %s turns it off', (file) => {
+    const links = readFileSync(`${root}/${file}`, 'utf8').match(/<Link[^>]*/g) ?? [];
+
+    // Each automatic refresh would otherwise fetch every visible link again.
+    for (const link of links) expect(link).toContain('prefetch={false}');
+  });
+
   it.each(sources)('is never inserted as HTML by %s', (file) => {
     expect(readFileSync(`${root}/${file}`, 'utf8')).not.toMatch(
       /dangerouslySetInnerHTML|\.innerHTML|insertAdjacentHTML/,

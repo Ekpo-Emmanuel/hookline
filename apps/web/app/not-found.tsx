@@ -5,7 +5,7 @@ export default function NotFound() {
   return (
     <main className="p-6">
       <h1 className="text-base font-semibold">Page not found</h1>
-      <Link href="/" className="text-sm text-primary underline">
+      <Link prefetch={false} href="/" className="text-sm text-primary underline dark:text-chart-1">
         Go to the overview
       </Link>
     </main>

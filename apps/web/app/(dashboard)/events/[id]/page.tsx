@@ -118,7 +118,9 @@ function Headers({ headers }: Readonly<{ headers: EventView['headers'] }>) {
             // Hidden against a passing look only: the value is already in the page.
             isSignatureHeader(name) ? (
               <details key={name}>
-                <summary className="cursor-pointer text-primary">Show signature</summary>
+                <summary className="cursor-pointer text-primary dark:text-chart-1">
+                  Show signature
+                </summary>
                 <span className="font-mono text-xs whitespace-pre-wrap">{text}</span>
               </details>
             ) : (

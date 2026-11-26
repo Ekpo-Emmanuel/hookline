@@ -19,6 +19,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from '@/components/ui/sidebar';
 
 // Each page is added here when it exists.
@@ -37,6 +38,7 @@ const isIn = (pathname: string, href: string) =>
 
 export function AppSidebar() {
   const pathname = usePathname();
+  const { setOpenMobile } = useSidebar();
 
   return (
     <Sidebar>
@@ -49,9 +51,14 @@ export function AppSidebar() {
                 {PAGES.map(({ href, label, Icon }) => (
                   <SidebarMenuItem key={href}>
                     <SidebarMenuButton
+                      // On a phone the sidebar covers the page, so it closes on the way.
+                      onClick={() => {
+                        setOpenMobile(false);
+                      }}
                       isActive={isIn(pathname, href)}
                       render={
                         <Link
+                          prefetch={false}
                           href={href}
                           aria-current={isIn(pathname, href) ? 'page' : undefined}
                         />

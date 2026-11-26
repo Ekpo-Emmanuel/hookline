@@ -1,4 +1,7 @@
-/** The small pieces that the read pages share. */
+/**
+ * The small pieces that the read pages share. Links here do not prefetch: each automatic
+ * refresh would make Next.js fetch every visible link again.
+ */
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
@@ -78,11 +81,14 @@ export const HealthBadge = ({ health }: Readonly<{ health: Health }>) => (
   <Badge variant={HEALTH_VARIANT[health.tone]}>{health.label}</Badge>
 );
 
+/** The preset's dark primary color is too dim to read as text. */
+export const LINK_CLASS = 'text-primary underline underline-offset-2 dark:text-chart-1';
+
 export const TextLink = ({
   href,
   children,
 }: Readonly<{ href: string; children: React.ReactNode }>) => (
-  <Link href={href} className="text-primary underline underline-offset-2">
+  <Link prefetch={false} href={href} className={LINK_CLASS}>
     {children}
   </Link>
 );
@@ -92,12 +98,12 @@ export function Pager({ newest, older }: Readonly<{ newest?: string; older?: str
   return (
     <nav aria-label="Pages" className="mt-3 flex gap-2">
       {newest !== undefined && (
-        <Link href={newest} className={buttonVariants({ variant: 'outline' })}>
+        <Link prefetch={false} href={newest} className={buttonVariants({ variant: 'outline' })}>
           Newest
         </Link>
       )}
       {older !== undefined && (
-        <Link href={older} className={buttonVariants({ variant: 'outline' })}>
+        <Link prefetch={false} href={older} className={buttonVariants({ variant: 'outline' })}>
           Older
         </Link>
       )}
