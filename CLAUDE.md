@@ -240,8 +240,20 @@ destinations.
 - **Only the Next.js server calls the API** (Server Components and Server Actions).
   `ADMIN_API_KEY` never reaches the browser, and the API needs no CORS. No API changes,
   copied columns or new indexes are planned for the dashboard.
-- **API types** (4b): response schemas in `@hookline/shared/api`, which the dashboard
-  validates against and API tests check. The dashboard imports no database code.
+- **API types:** response schemas in `@hookline/shared/api`, which the dashboard
+  validates against. `api-contract.test.ts` checks real responses against them,
+  including that no field is dropped, and compares their value lists with the database
+  enums. The dashboard imports no database code.
+- **Reads** go through `lib/api.ts` only. Its one `read` function requires a session,
+  and an ID from the address bar must be a UUID before it becomes part of an API path.
+  The client never follows redirects, times out after 10 s and logs only the path and
+  the kind of problem. `HOOKLINE_API_URL` must be https, or http on loopback.
+- **States:** one `loading.tsx`, error and empty states in each page. Because pages
+  stream, a "Not found" page has status 200.
+- **Links never prefetch** (`prefetch={false}`, enforced by a test). Each refresh
+  would otherwise fetch every visible link again: about 48 extra requests in 11 s on
+  the delivery list.
+- **Times are UTC**, in tables and in the date filters.
 - **Login:** one shared `DASHBOARD_PASSWORD` (16 characters or more) and a cookie
   signed with `DASHBOARD_SESSION_SECRET`: `HttpOnly`, `SameSite=Strict`, 12 hours,
   `Secure` and `__Host-` except under `next dev`.
@@ -263,10 +275,15 @@ destinations.
   routes. No charts, edits, deletes of sources or destinations, secret rotation or
   event replay. Filters and cursors live in the URL, with no totals. The newest page
   refreshes every 5 s while it shows pending deliveries, the overview every 30 s, and
-  neither while hidden.
+  neither while hidden. A pending delivery's detail page also refreshes. **Event pages
+  do not:** each refresh would fetch a body of up to 5 MiB. Coming back to a hidden tab
+  refreshes once at once.
 - **Untrusted data** (payloads, headers, response snippets) is shown as text only, with
-  no automatic links. Signature headers are hidden until clicked. At most 256 KiB of a
-  body is shown, cut on the server.
+  no automatic links. Signature headers (names containing `signature`) are hidden until
+  clicked, though the page already holds them. Control, invisible and text-reordering
+  characters are shown as codes. At most 256 KiB of a body is shown, cut on the server.
+  Formatted JSON only adds whitespace (no parse and re-serialize, so numbers and
+  repeated keys survive), and is skipped beyond 64 levels or 1 MiB of output.
 - **One-time secrets** (ingest URL, destination secret) appear only in the action's
   result: never in URLs, cookies, browser storage or logs.
 - **Actions:** single replay sends `expectedAttemptCount`; bulk replay shows a dry run
@@ -282,6 +299,12 @@ destinations.
 
 ## Known limits
 
+- **The dashboard reads whole lists** of sources and destinations for names and filter
+  choices; the API does not paginate them.
+- **An event page transfers the whole body** from the API to the dashboard's server,
+  which then cuts it. The API has no way to ask for part of it.
+- **An event's page links at most 100 deliveries**, and deliveries cannot be filtered by
+  event.
 - **One limit for all destinations:** 5 in progress, not configurable per destination.
   Claims for one destination are serialized on its circuit row; the cost at scale is
   not measured.
@@ -319,7 +342,7 @@ destinations.
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
 | 3     | Recover: 3a replay, reads; 3b breaker (done)                |
-| 4     | Dashboard: 4a login (**current**); 4b reads; 4c actions |
+| 4     | Dashboard: 4a login; 4b reads (**current**); 4c        |
 | 5     | Multi-tenancy                                               |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
 

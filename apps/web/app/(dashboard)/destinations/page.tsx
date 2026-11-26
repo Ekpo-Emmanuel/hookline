@@ -1,0 +1,70 @@
+import { EmptyState, ErrorState, HealthBadge, PageHeader, TextLink, Time } from '@/components/data';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { getDestinations } from '@/lib/api';
+import { requireSession } from '@/lib/auth';
+import { destinationHealth } from '@/lib/format';
+import { visible } from '@/lib/untrusted';
+
+export default async function DestinationsPage() {
+  await requireSession();
+  const destinations = await getDestinations();
+
+  return (
+    <>
+      <PageHeader title="Destinations" />
+      {!destinations.ok && <ErrorState problem={destinations.problem} retry="/destinations" />}
+      {destinations.ok && destinations.data.length === 0 && (
+        <EmptyState title="No destinations yet">Create one with the management API.</EmptyState>
+      )}
+      {destinations.ok && destinations.data.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>URL</TableHead>
+              <TableHead>Health</TableHead>
+              <TableHead>Failures in a row</TableHead>
+              <TableHead>Paused since</TableHead>
+              <TableHead>Next probe</TableHead>
+              <TableHead>Created</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {destinations.data.map((destination) => (
+              <TableRow key={destination.id}>
+                <TableCell>
+                  <TextLink href={`/deliveries?destinationId=${destination.id}`}>
+                    {visible(destination.name)}
+                  </TextLink>
+                </TableCell>
+                <TableCell>{visible(destination.url)}</TableCell>
+                <TableCell>
+                  <HealthBadge health={destinationHealth(destination)} />
+                </TableCell>
+                <TableCell className="tabular-nums">
+                  {destination.circuit.consecutiveFailures}
+                </TableCell>
+                <TableCell>
+                  <Time value={destination.circuit.pausedAt} />
+                </TableCell>
+                <TableCell>
+                  <Time value={destination.circuit.nextProbeAt} />
+                </TableCell>
+                <TableCell>
+                  <Time value={destination.createdAt} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </>
+  );
+}

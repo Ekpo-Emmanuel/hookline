@@ -20,12 +20,44 @@ describe('every page behind the login', () => {
 
   it('is found', () => {
     expect(pages).toContain('(dashboard)/page.tsx');
+    expect(pages).toHaveLength(8);
   });
 
-  it.each(pages)('%s starts by requiring a session', (file) => {
+  it.each(pages)('%s requires a session before anything else it awaits', (file) => {
     const source = readFileSync(`${app}/${file}`, 'utf8');
 
-    // The first statement of an exported function.
-    expect(source).toMatch(/export (default )?async function [^{]*\{\s*await requireSession\(\);/);
+    expect(source).toMatch(/export (default )?async function /);
+    expect(/\bawait [^\n;]*/.exec(source)?.[0]).toBe('await requireSession()');
+  });
+});
+
+const LINK_TAG = /<Link\b[^>]*/g;
+
+describe('untrusted data', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const sources = ['app', 'components'].flatMap((folder) =>
+    readdirSync(`${root}/${folder}`, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.tsx'))
+      .map((file) => `${folder}/${file.replaceAll('\\', '/')}`),
+  );
+
+  const linksIn = (file: string) => readFileSync(`${root}/${file}`, 'utf8').match(LINK_TAG) ?? [];
+
+  it('is checked for links in files that have them', () => {
+    // Guards the pattern itself: one that matched nothing would pass every file.
+    expect(sources.flatMap(linksIn).length).toBeGreaterThanOrEqual(7);
+  });
+
+  it.each(sources)('stays out of prefetching: every link in %s turns it off', (file) => {
+    const links = linksIn(file);
+
+    // Each automatic refresh would otherwise fetch every visible link again.
+    for (const link of links) expect(link).toContain('prefetch={false}');
+  });
+
+  it.each(sources)('is never inserted as HTML by %s', (file) => {
+    expect(readFileSync(`${root}/${file}`, 'utf8')).not.toMatch(
+      /dangerouslySetInnerHTML|\.innerHTML|insertAdjacentHTML/,
+    );
   });
 });

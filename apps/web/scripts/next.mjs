@@ -8,7 +8,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parseEnv } from 'node:util';
 
-const DASHBOARD_VARIABLES = ['DASHBOARD_PASSWORD', 'DASHBOARD_SESSION_SECRET'];
+const DASHBOARD_VARIABLES = [
+  'DASHBOARD_PASSWORD',
+  'DASHBOARD_SESSION_SECRET',
+  'HOOKLINE_API_URL',
+  'ADMIN_API_KEY',
+];
 
 const envFile = new URL('../../../.env', import.meta.url);
 const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1' };

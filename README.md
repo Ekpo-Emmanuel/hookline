@@ -8,10 +8,14 @@ Delivery is **at-least-once** and unordered. If you receive webhooks from Hookli
 
 ## Dashboard
 
-A Next.js dashboard is being built in `apps/web`. So far it has **a login and an empty
-overview page, and shows no data**. Set `DASHBOARD_PASSWORD` and
-`DASHBOARD_SESSION_SECRET` in `.env` (see `.env.example`), run `pnpm dev:web`, and open
-http://127.0.0.1:3001. It is not ready to be deployed: login attempts are not limited.
+A Next.js dashboard is being built in `apps/web`. It is **read-only** so far: an
+overview, events and deliveries with their details, the dead-letter queue, destinations,
+sources and routes. Creating, replaying and pausing still go through the management API.
+
+Set `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `HOOKLINE_API_URL` and
+`ADMIN_API_KEY` in `.env` (see `.env.example`). Run the API with `pnpm dev:api`, then
+`pnpm dev:web`, and open http://127.0.0.1:3001. Times are shown in UTC. The dashboard is
+not ready to be deployed: login attempts are not limited.
 
 ## Failed deliveries and replay
 
