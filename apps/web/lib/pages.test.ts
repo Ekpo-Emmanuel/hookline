@@ -31,6 +31,8 @@ describe('every page behind the login', () => {
   });
 });
 
+const LINK_TAG = /<Link\b[^>]*/g;
+
 describe('untrusted data', () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const sources = ['app', 'components'].flatMap((folder) =>
@@ -39,8 +41,15 @@ describe('untrusted data', () => {
       .map((file) => `${folder}/${file.replaceAll('\\', '/')}`),
   );
 
+  const linksIn = (file: string) => readFileSync(`${root}/${file}`, 'utf8').match(LINK_TAG) ?? [];
+
+  it('is checked for links in files that have them', () => {
+    // Guards the pattern itself: one that matched nothing would pass every file.
+    expect(sources.flatMap(linksIn).length).toBeGreaterThanOrEqual(7);
+  });
+
   it.each(sources)('stays out of prefetching: every link in %s turns it off', (file) => {
-    const links = readFileSync(`${root}/${file}`, 'utf8').match(/<Link[^>]*/g) ?? [];
+    const links = linksIn(file);
 
     // Each automatic refresh would otherwise fetch every visible link again.
     for (const link of links) expect(link).toContain('prefetch={false}');
