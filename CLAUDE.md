@@ -172,8 +172,10 @@ destinations.
   `deliveries_destination_id_created_at_id` stays for a large workspace's pending list
   of one destination (68 to 78 ms without it, 6 to 8 ms with it), although a small
   workspace's destination list is then slower (about 43 ms against 1 ms). A second,
-  workspace-led pending index was not added: it made another read slower in the same
-  test.
+  workspace-led pending index was not added: the differences that it first seemed to
+  make also appeared when statistics were only resampled, so no benefit was shown. The
+  figures for removing the other indexes come from one sample each, except the
+  destination index.
 - A pending delivery always has `next_attempt_at`. New deliveries use `now()`, so the
   sweeper recovers them if enqueueing fails after commit.
 - **The guarantee is at-least-once.** A worker can crash after the destination accepts
