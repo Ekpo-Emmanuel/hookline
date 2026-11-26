@@ -5,7 +5,7 @@ import { AdminGuard } from './admin.guard.js';
 import type { Config } from './config.js';
 
 const adminApiKey = 'k'.repeat(40);
-const guard = new AdminGuard({ adminApiKey } as Config);
+const guard = new AdminGuard({ adminApiKey, adminWorkspaceId: DEFAULT_WORKSPACE_ID } as Config);
 
 const request = (authorization: string | undefined) =>
   ({
@@ -17,7 +17,7 @@ describe('AdminGuard', () => {
     expect(guard.canActivate(request(`Bearer ${adminApiKey}`))).toBe(true);
   });
 
-  it('puts the default workspace on the request, ignoring any the caller sent', () => {
+  it('puts the configured workspace on the request, ignoring any the caller sent', () => {
     const sent = {
       headers: { authorization: `Bearer ${adminApiKey}`, 'x-workspace-id': 'other' },
       workspaceId: 'other',

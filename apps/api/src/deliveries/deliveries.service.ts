@@ -1,11 +1,4 @@
-import {
-  type Database,
-  deliveries,
-  deliveryAttempts,
-  destinations,
-  events,
-  sources,
-} from '@hookline/db';
+import { type Database, deliveries, deliveryAttempts, destinations, events } from '@hookline/db';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, count, desc, eq, gte, lt } from 'drizzle-orm';
 import { DATABASE } from '../database.module.js';
@@ -51,11 +44,9 @@ export class DeliveriesService {
       .select({ ...summary, cursorTime: exactTime(column) })
       .from(deliveries)
       .innerJoin(events, eq(events.id, deliveries.eventId))
-      .innerJoin(sources, eq(sources.id, events.sourceId))
-      .innerJoin(destinations, eq(destinations.id, deliveries.destinationId))
       .where(
         and(
-          ...inWorkspace(workspaceId),
+          inWorkspace(workspaceId),
           ...filterConditions(filter),
           position && after(column, deliveries.id, position),
         ),
@@ -106,9 +97,8 @@ export class DeliveriesService {
       })
       .from(deliveries)
       .innerJoin(events, eq(events.id, deliveries.eventId))
-      .innerJoin(sources, eq(sources.id, events.sourceId))
       .innerJoin(destinations, eq(destinations.id, deliveries.destinationId))
-      .where(and(eq(deliveries.id, deliveryId), ...inWorkspace(workspaceId)));
+      .where(and(eq(deliveries.id, deliveryId), inWorkspace(workspaceId)));
     if (!delivery) throw new NotFoundException('Delivery not found');
     return delivery;
   }
@@ -121,12 +111,9 @@ export class DeliveriesService {
     const rows = await this.db
       .select({ status: deliveries.status, count: count() })
       .from(deliveries)
-      .innerJoin(events, eq(events.id, deliveries.eventId))
-      .innerJoin(sources, eq(sources.id, events.sourceId))
-      .innerJoin(destinations, eq(destinations.id, deliveries.destinationId))
       .where(
         and(
-          ...inWorkspace(workspaceId),
+          inWorkspace(workspaceId),
           gte(deliveries.createdAt, from),
           lt(deliveries.createdAt, to),
           destinationId === undefined ? undefined : eq(deliveries.destinationId, destinationId),

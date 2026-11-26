@@ -1,4 +1,4 @@
-import { type Database, deliveries, destinations, events, sources } from '@hookline/db';
+import { type Database, deliveries, events } from '@hookline/db';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, desc, eq, gte, lt } from 'drizzle-orm';
 import { DATABASE } from '../database.module.js';
@@ -34,10 +34,9 @@ export class EventsService {
     const rows = await this.db
       .select({ ...summary, cursorTime: exactTime(events.receivedAt) })
       .from(events)
-      .innerJoin(sources, eq(sources.id, events.sourceId))
       .where(
         and(
-          eq(sources.workspaceId, workspaceId),
+          eq(events.workspaceId, workspaceId),
           query.sourceId === undefined ? undefined : eq(events.sourceId, query.sourceId),
           query.eventType === undefined ? undefined : eq(events.eventType, query.eventType),
           query.from === undefined ? undefined : gte(events.receivedAt, new Date(query.from)),
@@ -58,8 +57,7 @@ export class EventsService {
     const [event] = await this.db
       .select({ ...summary, headers: events.headers, rawBody: events.rawBody })
       .from(events)
-      .innerJoin(sources, eq(sources.id, events.sourceId))
-      .where(and(eq(events.id, eventId), eq(sources.workspaceId, workspaceId)));
+      .where(and(eq(events.id, eventId), eq(events.workspaceId, workspaceId)));
     if (!event) throw new NotFoundException('Event not found');
 
     const found = await this.db
@@ -70,8 +68,7 @@ export class EventsService {
         attemptCount: deliveries.attemptCount,
       })
       .from(deliveries)
-      .innerJoin(destinations, eq(destinations.id, deliveries.destinationId))
-      .where(and(eq(deliveries.eventId, event.id), eq(destinations.workspaceId, workspaceId)))
+      .where(and(eq(deliveries.eventId, event.id), eq(deliveries.workspaceId, workspaceId)))
       .orderBy(asc(deliveries.id))
       .limit(MAX_DELIVERIES_IN_DETAIL + 1);
 

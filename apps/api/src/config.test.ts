@@ -20,6 +20,16 @@ describe('loadConfig', () => {
     });
   });
 
+  it('always acts in the default workspace with the admin key, whatever is set', () => {
+    const tried = loadConfig({
+      ...valid,
+      ADMIN_WORKSPACE_ID: '0199b0a0-1111-7222-8333-944455556666',
+      adminWorkspaceId: '0199b0a0-1111-7222-8333-944455556666',
+    });
+
+    expect(tried.adminWorkspaceId).toBe('00000000-0000-7000-8000-000000000001');
+  });
+
   it.each([
     ['development', true],
     ['production', false],

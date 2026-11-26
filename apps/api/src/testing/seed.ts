@@ -49,9 +49,11 @@ export const createEvent = (
 ) =>
   insertReturningId(
     db,
-    sql`INSERT INTO events (source_id, provider_event_id, event_type, raw_body, headers, received_at)
-        VALUES (${sourceId}, ${randomUUID()}, ${eventType}, '\\x7b00ff7d'::bytea,
-                '{"x-test":"yes"}', ${receivedAt}) RETURNING id`,
+    sql`INSERT INTO events (workspace_id, source_id, provider_event_id, event_type, raw_body,
+                            headers, received_at)
+        SELECT workspace_id, id, ${randomUUID()}, ${eventType}, '\\x7b00ff7d'::bytea,
+               '{"x-test":"yes"}', ${receivedAt}::timestamptz
+        FROM sources WHERE id = ${sourceId} RETURNING id`,
   );
 
 export async function createDelivery(db: Database, options: SeedDelivery) {
@@ -74,12 +76,13 @@ export async function createDelivery(db: Database, options: SeedDelivery) {
 
   return insertReturningId(
     db,
-    sql`INSERT INTO deliveries (event_id, destination_id, status, attempt_count, created_at,
-                                next_attempt_at, delivered_at, dead_at, dead_reason)
-        VALUES (${eventId}, ${destinationId}, ${status}, ${attemptCount}, ${createdAt},
-                ${status === 'pending' ? createdAt : null},
-                ${status === 'delivered' ? createdAt : null},
-                ${deadAt}, ${deadAt === null ? null : 'attempts_exhausted'})
-        RETURNING id`,
+    sql`INSERT INTO deliveries (workspace_id, event_id, destination_id, status, attempt_count,
+                                created_at, next_attempt_at, delivered_at, dead_at, dead_reason)
+        SELECT workspace_id, id, ${destinationId}, ${status}::delivery_status,
+               ${attemptCount}::int, ${createdAt}::timestamptz,
+               ${status === 'pending' ? createdAt : null}::timestamptz,
+               ${status === 'delivered' ? createdAt : null}::timestamptz, ${deadAt}::timestamptz,
+               ${deadAt === null ? null : 'attempts_exhausted'}::dead_reason
+        FROM events WHERE id = ${eventId} RETURNING id`,
   );
 }

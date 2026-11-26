@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE_ID } from '@hookline/db';
 import { DEFAULT_QUEUE_PREFIX } from '@hookline/queue';
 import { loadTargetPolicy, type TargetPolicy } from '@hookline/shared/destinations';
 import { parseEncryptionKey } from '@hookline/shared/secrets';
@@ -12,6 +13,11 @@ export interface Config {
   redisUrl: string;
   queuePrefix: string;
   adminApiKey: string;
+  /**
+   * The workspace that the admin key acts in: always the default one when loaded from the
+   * environment. No variable sets it. Tests change it to act as another workspace.
+   */
+  adminWorkspaceId: string;
   secretEncryptionKey: Buffer;
   /** Origin that ingest URLs are built from, without a trailing slash. */
   publicBaseUrl: string;
@@ -56,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     redisUrl: values.REDIS_URL,
     queuePrefix: values.QUEUE_PREFIX,
     adminApiKey: values.ADMIN_API_KEY,
+    adminWorkspaceId: DEFAULT_WORKSPACE_ID,
     secretEncryptionKey: values.SECRET_ENCRYPTION_KEY,
     publicBaseUrl: values.PUBLIC_BASE_URL.replace(/\/+$/, ''),
     ingestMaxBodyBytes: values.INGEST_MAX_BODY_BYTES,

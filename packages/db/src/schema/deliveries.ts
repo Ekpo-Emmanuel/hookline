@@ -1,5 +1,14 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgEnum, pgTable, unique, uuid } from 'drizzle-orm/pg-core';
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { createdAt, primaryId, timestamptz } from './columns.js';
 import { destinations } from './destinations.js';
 import { events } from './events.js';
@@ -18,12 +27,10 @@ export const deliveries = pgTable(
   {
     /** Also the BullMQ jobId, and sent with every outbound request. */
     id: primaryId(),
-    eventId: uuid()
-      .notNull()
-      .references(() => events.id),
-    destinationId: uuid()
-      .notNull()
-      .references(() => destinations.id),
+    /** The workspace of both the event and the destination. */
+    workspaceId: uuid().notNull(),
+    eventId: uuid().notNull(),
+    destinationId: uuid().notNull(),
     status: deliveryStatus().notNull().default('pending'),
     /** Attempts started over the delivery's whole life. It never goes down. */
     attemptCount: integer().notNull().default(0),
@@ -43,6 +50,18 @@ export const deliveries = pgTable(
     createdAt: createdAt(),
   },
   (table) => [
+    // Both include workspace_id, so a delivery cannot pair an event and a destination of
+    // different workspaces.
+    foreignKey({
+      name: 'deliveries_event_same_workspace_fk',
+      columns: [table.workspaceId, table.eventId],
+      foreignColumns: [events.workspaceId, events.id],
+    }),
+    foreignKey({
+      name: 'deliveries_destination_same_workspace_fk',
+      columns: [table.workspaceId, table.destinationId],
+      foreignColumns: [destinations.workspaceId, destinations.id],
+    }),
     unique('deliveries_event_id_destination_id_unique').on(table.eventId, table.destinationId),
     // A pending delivery without a due time would be invisible to the sweeper.
     check(
@@ -74,17 +93,21 @@ export const deliveries = pgTable(
       .where(sql`${table.status} = 'pending'`),
     // The indexes below were each added for a read query that measured over 50 ms on
     // 600,000 rows. Every one adds to the cost of writing a delivery.
-    // Lists, newest first, and filters on creation time.
-    index('deliveries_created_at_id_index').on(table.createdAt, table.id),
+    // A workspace's list, newest first, and filters on creation time.
+    index('deliveries_workspace_id_created_at_id_index').on(
+      table.workspaceId,
+      table.createdAt,
+      table.id,
+    ),
     // One destination's deliveries. Also serves the destination foreign key.
     index('deliveries_destination_id_created_at_id_index').on(
       table.destinationId,
       table.createdAt,
       table.id,
     ),
-    // The dead-letter queue by time of death.
-    index('deliveries_dead_at_id_index')
-      .on(table.deadAt, table.id)
+    // A workspace's dead-letter queue by time of death.
+    index('deliveries_workspace_id_dead_at_id_index')
+      .on(table.workspaceId, table.deadAt, table.id)
       .where(sql`${table.status} = 'dead'`),
     // status=pending, whose rows can all be old.
     index('deliveries_pending_created_at_id_index')

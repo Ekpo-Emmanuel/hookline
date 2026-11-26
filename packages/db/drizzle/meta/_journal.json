@@ -64,6 +64,13 @@
       "when": 1795627737423,
       "tag": "0008_destination_resumed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795674071496,
+      "tag": "0009_workspace_on_events_and_deliveries",
+      "breakpoints": true
     }
   ]
 }

@@ -45,6 +45,7 @@ async function destinationWith(count: number) {
     const [copy] = await db
       .insert(events)
       .values({
+        workspaceId: event.workspaceId,
         sourceId: event.sourceId,
         providerEventId: `${event.providerEventId}-${String(i)}`,
         eventType: event.eventType,
@@ -54,7 +55,7 @@ async function destinationWith(count: number) {
       .returning();
     const [delivery] = await db
       .insert(deliveries)
-      .values({ eventId: copy?.id ?? '', destinationId })
+      .values({ workspaceId: event.workspaceId, eventId: copy?.id ?? '', destinationId })
       .returning();
     ids.push(delivery?.id ?? '');
   }

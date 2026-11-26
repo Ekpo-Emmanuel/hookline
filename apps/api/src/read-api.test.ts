@@ -313,20 +313,7 @@ describe('workspace scope', () => {
     };
     const theirEvent = await createEvent(app.db, theirs);
     const hidden = await createDelivery(app.db, { ...theirs, eventId: theirEvent });
-    // The database allows these mixed pairs, so the queries must exclude both.
-    const mine = await pair();
-    const mineToTheirs = await createDelivery(app.db, {
-      sourceId: mine.sourceId,
-      destinationId: theirs.destinationId,
-    });
-    const theirsToMine = await createDelivery(app.db, {
-      sourceId: theirs.sourceId,
-      destinationId: mine.destinationId,
-    });
-
-    for (const id of [hidden, mineToTheirs, theirsToMine]) {
-      expect((await app.admin('GET', `/deliveries/${id}`)).status).toBe(404);
-    }
+    expect((await app.admin('GET', `/deliveries/${hidden}`)).status).toBe(404);
     expect((await app.admin('GET', `/events/${theirEvent}`)).status).toBe(404);
     expect(ids(await get(`/deliveries?destinationId=${theirs.destinationId}`))).toEqual([]);
     expect(ids(await get(`/deliveries?sourceId=${theirs.sourceId}`))).toEqual([]);
