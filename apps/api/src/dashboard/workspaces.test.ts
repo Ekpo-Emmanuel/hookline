@@ -74,8 +74,23 @@ describe('POST /dashboard/workspace', () => {
       (await app.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM workspaces`)).rows[0]
         ?.n ?? 0;
     const before = await count();
+    const waiting = async () =>
+      (
+        await app.db.execute<{ n: number }>(
+          sql`SELECT count(*)::int AS n FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        )
+      ).rows[0]?.n ?? 0;
 
-    const answers = await Promise.all(Array.from({ length: 8 }, () => workspaceOf(userId)));
+    // New workspaces are held back until all four requests are waiting, so that they
+    // overlap for certain.
+    let answering: Promise<string[]> | undefined;
+    await app.db.transaction(async (tx) => {
+      await tx.execute(sql`LOCK TABLE workspaces IN EXCLUSIVE MODE`);
+      answering = Promise.all(Array.from({ length: 4 }, () => workspaceOf(userId)));
+      await expect.poll(waiting, { timeout: 10_000 }).toBe(4);
+    });
+    const answers = (await answering) ?? [];
 
     expect(new Set(answers).size).toBe(1);
     expect(await count()).toBe(before + 1);

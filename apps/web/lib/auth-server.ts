@@ -85,7 +85,9 @@ export function createAuth({
       },
     },
     session: {
-      // A session ends 24 hours after sign-in, however much it is used.
+      // A session ends 24 hours after sign-in, however much it is used. With the
+      // default update age of one day, nothing would extend it anyway: turning refresh
+      // off keeps that true if either number changes.
       expiresIn: SESSION_SECONDS,
       disableSessionRefresh: true,
       // Every check reads the database.
