@@ -74,7 +74,7 @@ export async function signIn(page: Page, person: Person = 'owner'): Promise<void
 /** What the API itself says, to check that a change happened or did not. */
 export async function api<T>(path: string): Promise<T> {
   const response = await fetch(`${stack().apiUrl}${path}`, {
-    headers: { authorization: `Bearer ${stack().adminKey}` },
+    headers: { authorization: `Bearer ${stack().apiKey}` },
   });
   expect(response.status, path).toBe(200);
   return (await response.json()) as T;
