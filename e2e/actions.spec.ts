@@ -90,6 +90,7 @@ test('pause and resume ask first', async ({ page }) => {
   await expect(dialog(page)).toContainText('Attempts already in progress finish.');
   await expectAccessible(page, 'the pause question');
   await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog(page)).toHaveCount(0);
   expect((await destination(destinationId)).circuit.pausedAt).toBeNull();
 
   await page.getByRole('button', { name: 'Pause To pause' }).click();
@@ -129,10 +130,14 @@ test('delete a route, after asking, and create it again once', async ({ page }) 
 
   await button.click();
   await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog(page)).toHaveCount(0);
   expect((await routes()).map((route) => route.id)).toContain(routeId);
   await button.click();
   await expect(dialog(page)).toContainText('Deliveries that already exist are not changed.');
   await dialog(page).getByRole('button', { name: 'Delete route' }).click();
+  // First: while a dialog is open, the page behind it is hidden from role queries, so
+  // the button would count as gone before anything was deleted.
+  await expect(dialog(page)).toHaveCount(0);
   await expect(button).toHaveCount(0);
   expect((await routes()).map((route) => route.id)).not.toContain(routeId);
 
