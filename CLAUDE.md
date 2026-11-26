@@ -285,9 +285,31 @@ destinations.
   Formatted JSON only adds whitespace (no parse and re-serialize, so numbers and
   repeated keys survive), and is skipped beyond 64 levels or 1 MiB of output.
 - **One-time secrets** (ingest URL, destination secret) appear only in the action's
-  result: never in URLs, cookies, browser storage or logs.
-- **Actions:** single replay sends `expectedAttemptCount`; bulk replay shows a dry run
-  and reuses its `deadBefore`; pause, resume and route deletion ask first.
+  result and the form's state: never in URLs, cookies, browser storage or logs. The
+  create button is off while one is on screen. Leaving or reloading the page loses it,
+  and nothing warns before that. Forms say `method="post"`, so that a submit before
+  React loads cannot put a secret in the address.
+- **Actions** are all in `lib/actions.ts`. Each requires a session first, checks its
+  arguments, and returns only what the page shows. Single replay sends
+  `expectedAttemptCount` and asks no confirmation. Bulk replay takes **every** filter
+  of the dead-letter queue (at least one, besides the status), previews with a dry run,
+  asks, and sends the previewed `deadBefore` with a limit of 1,000. Pause, resume and
+  route deletion ask first. Creating a route and setting a source's signing secret are
+  included. A lost or unreadable answer is reported as "may or may not have happened".
+- **`logging.serverFunctions: false`** in `next.config.ts`: `next dev` otherwise prints
+  every action's arguments, which include signing secrets. A test checks the setting.
+  (The login action takes `FormData`, which that logger prints as `{}`.)
+- **Nothing in the browser may load zod:** it tries `eval` when it loads, which the
+  policy blocks and reports. Client components take constants from
+  `@hookline/shared/values` and only types from modules that use zod.
+- **Browser tests** (`e2e/`, `pnpm test:e2e`, in CI): Playwright with the headless
+  Chromium shell, against the built dashboard and a real API and worker on a throwaway
+  database (`apps/api/src/testing/e2e-stack.ts`). **Every test fails on a CSP violation
+  or a page error.** axe-core checks WCAG 2.0 and 2.1 A and AA on the main pages in
+  both themes, on the dialogs and on the one-time values. This replaces the missing
+  accessibility lint only in part: automated rules do not find every problem.
+- **Two preset colors were changed** to reach 4.5:1: the light `--destructive` token is
+  darker, and the primary button darkens on hover instead of fading.
 - **Local:** port 3001 on `127.0.0.1`. `apps/web/scripts/next.mjs` gives the dashboard
   only its own variables from `.env`.
 - **Tooling:** the web app extends the shared TypeScript base with bundler resolution,
@@ -342,7 +364,7 @@ destinations.
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
 | 3     | Recover: 3a replay, reads; 3b breaker (done)                |
-| 4     | Dashboard: 4a login; 4b reads (**current**); 4c        |
+| 4     | Dashboard: 4a login; 4b reads; 4c (**current**)        |
 | 5     | Multi-tenancy                                               |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
 
@@ -402,6 +424,7 @@ pnpm dev:api         # needs the API variables in .env, see .env.example
 pnpm dev:worker      # also needs REDIS_URL
 pnpm dev:web         # http://127.0.0.1:3001; needs the DASHBOARD_ variables
 pnpm build:web
+pnpm test:e2e        # after typecheck and build:web; needs Postgres and Redis
 pnpm typecheck       # builds all but apps/web, which it only type checks
 pnpm lint
 pnpm format:check

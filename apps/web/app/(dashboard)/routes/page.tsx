@@ -1,3 +1,5 @@
+import { CreateRoute } from '@/components/actions/create-forms';
+import { DeleteRoute } from '@/components/actions/row-actions';
 import { EmptyState, ErrorState, PageHeader, TextLink, Time } from '@/components/data';
 import {
   Table,
@@ -10,6 +12,7 @@ import {
 import { getDestinations, getRoutes, getSources } from '@/lib/api';
 import { requireSession } from '@/lib/auth';
 import { nameLookup } from '@/lib/format';
+import { visible } from '@/lib/untrusted';
 
 export default async function RoutesPage() {
   await requireSession();
@@ -24,6 +27,17 @@ export default async function RoutesPage() {
   return (
     <>
       <PageHeader title="Routes" />
+      {sources.ok && destinations.ok && (
+        <div className="mb-4">
+          <CreateRoute
+            sources={sources.data.map((row) => ({ value: row.id, label: visible(row.name) }))}
+            destinations={destinations.data.map((row) => ({
+              value: row.id,
+              label: visible(row.name),
+            }))}
+          />
+        </div>
+      )}
       {!routes.ok && <ErrorState problem={routes.problem} retry="/routes" />}
       {routes.ok && routes.data.length === 0 && (
         <EmptyState title="No routes yet">
@@ -37,6 +51,7 @@ export default async function RoutesPage() {
               <TableHead>Source</TableHead>
               <TableHead>Destination</TableHead>
               <TableHead>Created</TableHead>
+              <TableHead>Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -54,6 +69,13 @@ export default async function RoutesPage() {
                 </TableCell>
                 <TableCell>
                   <Time value={route.createdAt} />
+                </TableCell>
+                <TableCell>
+                  <DeleteRoute
+                    id={route.id}
+                    source={sourceName(route.sourceId)}
+                    destination={destinationName(route.destinationId)}
+                  />
                 </TableCell>
               </TableRow>
             ))}

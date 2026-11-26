@@ -11,7 +11,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -64,3 +64,7 @@ jobs:
       - run: pnpm build:web
       - run: pnpm db:migrate
       - run: pnpm test
+      # Only the headless browser that the tests use.
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      # Against the dashboard built above, and a real API and worker.
+      - run: pnpm test:e2e

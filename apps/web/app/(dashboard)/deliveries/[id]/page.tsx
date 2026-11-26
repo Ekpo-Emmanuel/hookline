@@ -1,4 +1,5 @@
 import type { Attempt } from '@hookline/shared/api';
+import { ReplayOne } from '@/components/actions/replay';
 import { notFound } from 'next/navigation';
 import { AutoRefresh } from '@/components/auto-refresh';
 import {
@@ -74,6 +75,15 @@ export default async function DeliveryPage({
             ['Reason', data.deadReason?.replace('_', ' ') ?? '—'],
           ]}
         />
+        <div className="mt-3">
+          {/* Keyed by delivery, so that a message never moves to another one. */}
+          <ReplayOne
+            key={data.id}
+            id={data.id}
+            attemptCount={data.attemptCount}
+            dead={data.status === 'dead'}
+          />
+        </div>
       </div>
 
       <section aria-labelledby="attempts">

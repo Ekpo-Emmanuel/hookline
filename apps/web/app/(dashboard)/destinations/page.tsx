@@ -1,3 +1,5 @@
+import { CreateDestination } from '@/components/actions/create-forms';
+import { PauseResume } from '@/components/actions/row-actions';
 import { EmptyState, ErrorState, HealthBadge, PageHeader, TextLink, Time } from '@/components/data';
 import {
   Table,
@@ -19,15 +21,21 @@ export default async function DestinationsPage() {
   return (
     <>
       <PageHeader title="Destinations" />
+      {/* Always in the same place: it may be holding a secret that is shown once. */}
+      <div className="mb-4">
+        <CreateDestination />
+      </div>
       {!destinations.ok && <ErrorState problem={destinations.problem} retry="/destinations" />}
       {destinations.ok && destinations.data.length === 0 && (
-        <EmptyState title="No destinations yet">Create one with the management API.</EmptyState>
+        <EmptyState title="No destinations yet">Create one above.</EmptyState>
       )}
       {destinations.ok && destinations.data.length > 0 && (
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
+              {/* Near the start, so that they are in view without scrolling the table. */}
+              <TableHead>Actions</TableHead>
               <TableHead>URL</TableHead>
               <TableHead>Health</TableHead>
               <TableHead>Failures in a row</TableHead>
@@ -43,6 +51,13 @@ export default async function DestinationsPage() {
                   <TextLink href={`/deliveries?destinationId=${destination.id}`}>
                     {visible(destination.name)}
                   </TextLink>
+                </TableCell>
+                <TableCell>
+                  <PauseResume
+                    id={destination.id}
+                    name={visible(destination.name)}
+                    paused={destination.circuit.pausedAt !== null}
+                  />
                 </TableCell>
                 <TableCell>{visible(destination.url)}</TableCell>
                 <TableCell>

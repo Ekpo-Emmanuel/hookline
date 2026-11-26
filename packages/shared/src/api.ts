@@ -1,28 +1,18 @@
 /**
- * What the management API answers to reads. The dashboard validates responses against
+ * What the management API answers. The dashboard validates responses against
  * these, and the API's contract test checks real responses against them. A field that
  * the API adds is dropped by parsing, which that test reports.
- *
- * The lists of values repeat database enums, because this package must not depend on
- * database code. The contract test compares them.
  */
 import { z } from 'zod';
+import {
+  PROVIDERS,
+  DELIVERY_STATUSES,
+  DEAD_REASONS,
+  CIRCUIT_STATES,
+  ATTEMPT_OUTCOMES,
+} from './values.js';
 
-export const PROVIDERS = ['stripe', 'github'] as const;
-export const DELIVERY_STATUSES = ['pending', 'delivered', 'dead'] as const;
-export const DEAD_REASONS = ['attempts_exhausted', 'expired'] as const;
-export const CIRCUIT_STATES = ['closed', 'open', 'half_open'] as const;
-export const ATTEMPT_OUTCOMES = [
-  'success',
-  'http_error',
-  'timeout',
-  'connection_error',
-  'tls_error',
-  'blocked_address',
-  'internal_error',
-  'aborted',
-  'abandoned',
-] as const;
+export * from './values.js';
 
 const time = z.iso.datetime();
 const count = z.number().int().min(0);
@@ -135,6 +125,33 @@ export const eventDetailSchema = eventSummary.extend({
     }),
   ),
   moreDeliveries: z.boolean(),
+});
+
+// Answers to writes.
+
+/** The only response that ever holds the ingest URL. */
+export const createdSourceSchema = sourceSchema.extend({ ingestUrl: z.string() });
+
+/** The only response that ever holds the destination's signing secret. */
+export const createdDestinationSchema = destinationSchema.extend({ signingSecret: z.string() });
+
+export const replayedDeliverySchema = deliverySummary.extend({
+  destinationName: z.string(),
+  destinationUrl: z.string(),
+});
+
+export const replayPreviewSchema = z.object({
+  dryRun: z.literal(true),
+  /** Send it back with the replay, so that nothing dying later is included. */
+  deadBefore: z.string(),
+  matched: count,
+});
+
+export const replayBatchSchema = z.object({
+  dryRun: z.literal(false),
+  deadBefore: z.string(),
+  replayed: count,
+  hasMore: z.boolean(),
 });
 
 export type Source = z.infer<typeof sourceSchema>;

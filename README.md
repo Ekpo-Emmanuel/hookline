@@ -8,9 +8,15 @@ Delivery is **at-least-once** and unordered. If you receive webhooks from Hookli
 
 ## Dashboard
 
-A Next.js dashboard is being built in `apps/web`. It is **read-only** so far: an
-overview, events and deliveries with their details, the dead-letter queue, destinations,
-sources and routes. Creating, replaying and pausing still go through the management API.
+The Next.js dashboard in `apps/web` shows an overview, events and deliveries with their
+details, the dead-letter queue, destinations, sources and routes. From it you can replay
+one dead delivery or a filtered batch (after a preview), pause and resume destinations,
+create sources and destinations, set a source's signing secret, and create or delete
+routes. An **ingest URL and a destination's signing secret are shown only once**: copy
+them before you leave the page.
+
+Browser tests: `pnpm typecheck && pnpm build:web && pnpm test:e2e`. Install their
+browser once with `pnpm exec playwright install --only-shell chromium`.
 
 Set `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `HOOKLINE_API_URL` and
 `ADMIN_API_KEY` in `.env` (see `.env.example`). Run the API with `pnpm dev:api`, then

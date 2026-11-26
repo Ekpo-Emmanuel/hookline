@@ -1,5 +1,5 @@
-/** Reads from the management API. Used on the server only, through lib/api.ts. */
-import type { z } from 'zod';
+/** Calls to the management API. Used on the server only. */
+import { z } from 'zod';
 import type { ApiConfig } from './api-config';
 
 export const API_TIMEOUT_MS = 10_000;
@@ -55,4 +55,69 @@ function failed(path: string, problem: Problem): { ok: false; problem: Problem }
   // The path holds IDs at most. The key, the query and the response are not logged.
   if (problem !== 'not-found') console.error(`API read failed: ${path}: ${problem}`);
   return { ok: false, problem };
+}
+
+export type WriteProblem =
+  /** The API refused the input. Its messages name the field and rule, never the value. */
+  | 'invalid'
+  | 'conflict'
+  | 'not-found'
+  | 'unauthorized'
+  /** No usable answer, so the change may or may not have been made. */
+  | 'unknown-outcome';
+
+export type WriteResult<T> =
+  { ok: true; data: T } | { ok: false; problem: WriteProblem; messages: string[] };
+
+const WRITE_PROBLEMS: Partial<Record<number, WriteProblem>> = {
+  400: 'invalid',
+  401: 'unauthorized',
+  404: 'not-found',
+  409: 'conflict',
+};
+
+const apiError = z.object({ message: z.union([z.string(), z.array(z.string())]) });
+
+/** `schema` is undefined for an answer without a body (204). */
+export async function apiSend<T extends z.ZodType>(
+  config: ApiConfig,
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  schema: T | undefined,
+  body?: unknown,
+): Promise<WriteResult<z.infer<T>>> {
+  const refused = (problem: WriteProblem, messages: string[] = []) => {
+    // Never the body of the request or of the answer: either can hold a secret.
+    console.error(`API write failed: ${method} ${path}: ${problem}`);
+    return { ok: false as const, problem, messages };
+  };
+
+  let response: Response;
+  let answer: unknown;
+  try {
+    response = await fetch(`${config.baseUrl}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${config.adminKey}`,
+        accept: 'application/json',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+    answer = response.status === 204 ? undefined : await response.json();
+  } catch {
+    return refused('unknown-outcome');
+  }
+
+  if (!response.ok) {
+    const parsed = apiError.safeParse(answer);
+    const messages = parsed.success ? [parsed.data.message].flat() : [];
+    return refused(WRITE_PROBLEMS[response.status] ?? 'unknown-outcome', messages);
+  }
+  if (schema === undefined) return { ok: true, data: undefined as z.infer<T> };
+  const parsed = schema.safeParse(answer);
+  return parsed.success ? { ok: true, data: parsed.data } : refused('unknown-outcome');
 }

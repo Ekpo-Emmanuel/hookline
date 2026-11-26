@@ -103,6 +103,63 @@ describe('the read responses match the schemas', () => {
     await expectMatch(`/events/${eventId}`, contract.eventDetailSchema);
   });
 
+  it('and so do the answers to writes', async () => {
+    const check = async (
+      method: string,
+      path: string,
+      status: number,
+      schema: z.ZodType,
+      body?: unknown,
+    ) => {
+      const response = await app.admin(method, path, body);
+      expect(response.status, response.text).toBe(status);
+      expect(schema.parse(response.body)).toEqual(response.body);
+      return response.body as { id: string; deadBefore: string };
+    };
+
+    const source = await check('POST', '/sources', 201, contract.createdSourceSchema, {
+      name: 'written',
+      provider: 'github',
+    });
+    const destination = await check(
+      'POST',
+      '/destinations',
+      201,
+      contract.createdDestinationSchema,
+      { name: 'written', url: 'https://example.com/hook' },
+    );
+    await check('POST', '/routes', 201, contract.routeSchema, {
+      sourceId: source.id,
+      destinationId: destination.id,
+    });
+    for (const action of ['pause', 'resume']) {
+      await check(
+        'POST',
+        `/destinations/${destination.id}/${action}`,
+        200,
+        contract.destinationSchema,
+      );
+    }
+
+    const pair = { sourceId: source.id, destinationId: destination.id };
+    await createDelivery(app.db, { ...pair, status: 'dead' });
+    await createDelivery(app.db, { ...pair, status: 'dead' });
+    const filter = { destinationId: destination.id };
+    const preview = await check('POST', '/deliveries/replay', 200, contract.replayPreviewSchema, {
+      filter,
+      dryRun: true,
+    });
+    await check('POST', '/deliveries/replay', 200, contract.replayBatchSchema, {
+      filter,
+      deadBefore: preview.deadBefore,
+      limit: 1,
+    });
+    const dead = await createDelivery(app.db, { ...pair, status: 'dead' });
+    await check('POST', `/deliveries/${dead}/replay`, 200, contract.replayedDeliverySchema, {
+      expectedAttemptCount: 0,
+    });
+  });
+
   it('with the same values as the database enums', () => {
     expect(contract.PROVIDERS).toEqual(sourceProvider.enumValues);
     expect(contract.DELIVERY_STATUSES).toEqual(deliveryStatus.enumValues);
