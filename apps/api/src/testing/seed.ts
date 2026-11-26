@@ -1,5 +1,5 @@
 /** Rows with exact, chosen values, for tests of the read and replay APIs. */
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { type Database, DEFAULT_WORKSPACE_ID } from '@hookline/db';
 import { sql } from 'drizzle-orm';
 
@@ -12,6 +12,26 @@ async function insertReturningId(db: Database, statement: ReturnType<typeof sql>
 
 export const createWorkspace = (db: Database) =>
   insertReturningId(db, sql`INSERT INTO workspaces (name) VALUES ('other') RETURNING id`);
+
+/** A user as signing in with GitHub leaves them. The GitHub ID is made up. */
+export async function createUser(db: Database, githubId = String(randomInt(1, 2 ** 40))) {
+  const userId = await insertReturningId(
+    db,
+    sql`INSERT INTO auth.users (name, email) VALUES ('u', ${`${randomUUID()}@example.test`})
+        RETURNING id`,
+  );
+  await db.execute(
+    sql`INSERT INTO auth.accounts (user_id, provider_id, account_id)
+        VALUES (${userId}, 'github', ${githubId})`,
+  );
+  return userId;
+}
+
+export const addMember = (db: Database, workspaceId: string, userId: string) =>
+  db.execute(
+    sql`INSERT INTO workspace_members (workspace_id, user_id, role)
+        VALUES (${workspaceId}, ${userId}, 'owner')`,
+  );
 
 export const createSource = (db: Database, workspaceId = DEFAULT_WORKSPACE_ID) =>
   insertReturningId(

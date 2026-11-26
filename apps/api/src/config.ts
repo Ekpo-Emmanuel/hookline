@@ -1,5 +1,7 @@
+import type { KeyObject } from 'node:crypto';
 import { DEFAULT_WORKSPACE_ID } from '@hookline/db';
 import { DEFAULT_QUEUE_PREFIX } from '@hookline/queue';
+import { parsePublicKey } from '@hookline/shared/dashboard-token';
 import { loadTargetPolicy, type TargetPolicy } from '@hookline/shared/destinations';
 import { parseEncryptionKey } from '@hookline/shared/secrets';
 import { z } from 'zod';
@@ -19,6 +21,10 @@ export interface Config {
    */
   adminWorkspaceId: string;
   secretEncryptionKey: Buffer;
+  /** Checks the dashboard's tokens. Without it, none is accepted. */
+  dashboardTokenPublicKey: KeyObject | undefined;
+  /** The GitHub account that gets the default workspace. Without it, nobody does. */
+  defaultWorkspaceOwnerGithubId: string | undefined;
   /** Origin that ingest URLs are built from, without a trailing slash. */
   publicBaseUrl: string;
   ingestMaxBodyBytes: number;
@@ -39,6 +45,24 @@ const environment = z.object({
       return z.NEVER;
     }
   }),
+  DASHBOARD_TOKEN_PUBLIC_KEY: z
+    .string()
+    .optional()
+    .transform((value, context) => {
+      // An empty line in .env means unset.
+      if (!value) return undefined;
+      try {
+        return parsePublicKey(value);
+      } catch {
+        context.addIssue({ code: 'custom', message: 'must be an Ed25519 public key, base64' });
+        return z.NEVER;
+      }
+    }),
+  DEFAULT_WORKSPACE_OWNER_GITHUB_ID: z
+    .string()
+    .regex(/^([1-9][0-9]*)?$/, 'must be a numeric GitHub user ID')
+    .optional()
+    .transform((value) => (value === '' ? undefined : value)),
   PUBLIC_BASE_URL: z.url({ protocol: /^https?$/ }),
   INGEST_MAX_BODY_BYTES: z.coerce.number().int().positive().default(DEFAULT_INGEST_MAX_BODY_BYTES),
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
@@ -64,6 +88,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     adminApiKey: values.ADMIN_API_KEY,
     adminWorkspaceId: DEFAULT_WORKSPACE_ID,
     secretEncryptionKey: values.SECRET_ENCRYPTION_KEY,
+    dashboardTokenPublicKey: values.DASHBOARD_TOKEN_PUBLIC_KEY,
+    defaultWorkspaceOwnerGithubId: values.DEFAULT_WORKSPACE_OWNER_GITHUB_ID,
     publicBaseUrl: values.PUBLIC_BASE_URL.replace(/\/+$/, ''),
     ingestMaxBodyBytes: values.INGEST_MAX_BODY_BYTES,
     targetPolicy: loadTargetPolicy({

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createTestDatabase } from '@hookline/db/testing';
 import { deleteQueueKeys, newQueuePrefix, testRedisUrl } from '@hookline/queue/testing';
 import { loadConfig } from './config.js';
@@ -34,6 +34,7 @@ function managementClient(baseUrl: string, adminApiKey: string) {
 export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
   const database = await createTestDatabase();
   const adminApiKey = randomBytes(32).toString('hex');
+  const dashboardKeys = generateKeyPairSync('ed25519');
   const config = loadConfig({
     DATABASE_URL: database.url,
     REDIS_URL: testRedisUrl(),
@@ -41,6 +42,9 @@ export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
     ADMIN_API_KEY: adminApiKey,
     SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     PUBLIC_BASE_URL: 'https://hooks.example.test',
+    DASHBOARD_TOKEN_PUBLIC_KEY: dashboardKeys.publicKey
+      .export({ format: 'der', type: 'spki' })
+      .toString('base64'),
     ...env,
   });
   const app = await createApp(config, false);
@@ -76,5 +80,8 @@ export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
     }
   };
 
-  return { app, db: database.db, config, baseUrl, admin, actingAs, queueReady, stop };
+  /** The dashboard's half of the token key pair. */
+  const dashboardPrivateKey = dashboardKeys.privateKey;
+  const db = database.db;
+  return { app, db, config, baseUrl, admin, actingAs, queueReady, stop, dashboardPrivateKey };
 }
