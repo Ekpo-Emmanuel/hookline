@@ -79,6 +79,8 @@ const CALLS: Record<keyof typeof actions, () => Promise<unknown>> = {
   createSource: () => actions.createSource({ name: 'n', provider: 'github' }),
   createDestination: () => actions.createDestination({ name: 'n', url: 'https://example.com' }),
   setSigningSecret: () => actions.setSigningSecret(ID, SECRET),
+  createApiKey: () => actions.createApiKey({ name: 'n' }),
+  revokeApiKey: () => actions.revokeApiKey(ID),
 };
 
 describe('every action', () => {
@@ -112,9 +114,10 @@ describe('arguments posted straight to an action', () => {
       await actions.resumeDestination(id),
       await actions.deleteRoute(id),
       await actions.setSigningSecret(id, SECRET),
+      await actions.revokeApiKey(id),
     ];
 
-    expect(results).toEqual(Array(5).fill({ ok: false, error: 'These values are not valid.' }));
+    expect(results).toEqual(Array(6).fill({ ok: false, error: 'These values are not valid.' }));
     expect(fetched).not.toHaveBeenCalled();
   });
 
@@ -203,6 +206,25 @@ describe('what is sent and returned', () => {
     expect(await actions.createSource({ name: 'n', provider: 'github' })).toEqual({
       ok: true,
       data: { name: 'n', ingestUrl: 'https://hooks.example.test/i/token' },
+    });
+  });
+
+  it('returns only the name and the key of a new API key', async () => {
+    const key = `hlk_${'a'.repeat(43)}`;
+    respond(201, {
+      id: ID,
+      name: 'n',
+      displayPrefix: key.slice(0, 12),
+      createdByName: 'u',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      lastUsedAt: null,
+      revokedAt: null,
+      key,
+    });
+
+    expect(await actions.createApiKey({ name: 'n' })).toEqual({
+      ok: true,
+      data: { name: 'n', key },
     });
   });
 

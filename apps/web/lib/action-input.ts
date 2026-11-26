@@ -42,10 +42,13 @@ export const sourceInput = z.strictObject({
 
 export const destinationInput = z.strictObject({ name, url: z.string().max(5000) });
 
+export const apiKeyInput = z.strictObject({ name });
+
 export const routeInput = z.strictObject({ sourceId: idInput, destinationId: idInput });
 
 export const secretInput = z.string().min(1).max(1000);
 
+export type ApiKeyInput = z.input<typeof apiKeyInput>;
 export type SourceInput = z.input<typeof sourceInput>;
 export type DestinationInput = z.input<typeof destinationInput>;
 export type RouteInput = z.input<typeof routeInput>;

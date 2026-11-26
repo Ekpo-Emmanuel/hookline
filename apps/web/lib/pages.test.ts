@@ -33,7 +33,7 @@ describe('every page behind the login', () => {
 
   it('is found', () => {
     expect(pages).toContain('(dashboard)/page.tsx');
-    expect(pages).toHaveLength(8);
+    expect(pages).toHaveLength(9);
   });
 
   it.each(pages)('%s requires a session before anything else it awaits', (file) => {

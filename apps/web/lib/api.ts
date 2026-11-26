@@ -40,6 +40,7 @@ async function readOne<T extends z.ZodType>(
   return read(`/${collection}/${id}`, schema, query);
 }
 
+export const getApiKeys = () => read('/api-keys', contract.apiKeyListSchema);
 export const getSources = () => read('/sources', contract.sourceListSchema);
 export const getDestinations = () => read('/destinations', contract.destinationListSchema);
 export const getRoutes = () => read('/routes', contract.routeListSchema);

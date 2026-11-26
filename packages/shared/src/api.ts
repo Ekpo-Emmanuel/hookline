@@ -127,7 +127,24 @@ export const eventDetailSchema = eventSummary.extend({
   moreDeliveries: z.boolean(),
 });
 
+export const apiKeySchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  /** The key's first 12 characters. */
+  displayPrefix: z.string(),
+  /** Null for a key made by the local command. */
+  createdByName: z.string().nullable(),
+  createdAt: time,
+  lastUsedAt: time.nullable(),
+  revokedAt: time.nullable(),
+});
+
+export const apiKeyListSchema = z.array(apiKeySchema);
+
 // Answers to writes.
+
+/** The only response that ever holds an API key. */
+export const createdApiKeySchema = apiKeySchema.extend({ key: z.string() });
 
 /** The only response that ever holds the ingest URL. */
 export const createdSourceSchema = sourceSchema.extend({ ingestUrl: z.string() });
@@ -154,6 +171,7 @@ export const replayBatchSchema = z.object({
   hasMore: z.boolean(),
 });
 
+export type ApiKey = z.infer<typeof apiKeySchema>;
 export type Source = z.infer<typeof sourceSchema>;
 export type Destination = z.infer<typeof destinationSchema>;
 export type Route = z.infer<typeof routeSchema>;
