@@ -14,7 +14,7 @@
     "format:check": "prettier --check .",
     "test": "tsc -b && vitest run",
     "build:web": "pnpm --filter @hookline/web build",
-    "dev:web": "pnpm --filter @hookline/web dev",
+    "dev:web": "tsc -b && pnpm --filter @hookline/web dev",
     "dev:api": "tsc -b && pnpm --filter @hookline/api start",
     "dev:worker": "tsc -b && pnpm --filter @hookline/worker start",
     "db:generate": "pnpm --filter @hookline/db run generate",

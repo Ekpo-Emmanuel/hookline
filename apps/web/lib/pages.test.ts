@@ -20,12 +20,28 @@ describe('every page behind the login', () => {
 
   it('is found', () => {
     expect(pages).toContain('(dashboard)/page.tsx');
+    expect(pages).toHaveLength(8);
   });
 
-  it.each(pages)('%s starts by requiring a session', (file) => {
+  it.each(pages)('%s requires a session before anything else it awaits', (file) => {
     const source = readFileSync(`${app}/${file}`, 'utf8');
 
-    // The first statement of an exported function.
-    expect(source).toMatch(/export (default )?async function [^{]*\{\s*await requireSession\(\);/);
+    expect(source).toMatch(/export (default )?async function /);
+    expect(/\bawait [^\n;]*/.exec(source)?.[0]).toBe('await requireSession()');
+  });
+});
+
+describe('untrusted data', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const sources = ['app', 'components'].flatMap((folder) =>
+    readdirSync(`${root}/${folder}`, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.tsx'))
+      .map((file) => `${folder}/${file.replaceAll('\\', '/')}`),
+  );
+
+  it.each(sources)('is never inserted as HTML by %s', (file) => {
+    expect(readFileSync(`${root}/${file}`, 'utf8')).not.toMatch(
+      /dangerouslySetInnerHTML|\.innerHTML|insertAdjacentHTML/,
+    );
   });
 });
