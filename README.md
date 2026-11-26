@@ -50,6 +50,24 @@ deployed.
 
 `DASHBOARD_PASSWORD` and `DASHBOARD_SESSION_SECRET` are no longer used: delete them.
 
+## API keys
+
+Scripts call the management API with `Authorization: Bearer <key>`. A key belongs to one
+workspace, does not expire, and can do everything there except create or revoke keys.
+
+- In the dashboard, open **API keys** to create or revoke one. Each key is shown once.
+- Locally, with access to the database, this prints a new key for the default workspace:
+
+  ```powershell
+  pnpm api-key:create --name my-script
+  ```
+
+  Add `--workspace <workspace id>` for another workspace. The command reads
+  `DATABASE_URL` from `.env`. The key it prints is a secret: do not paste it into logs
+  or chat.
+
+`ADMIN_API_KEY` is no longer used: delete it from `.env`.
+
 ## Failed deliveries and replay
 
 A delivery that fails all 12 attempts of its retry budget is marked **dead**. The

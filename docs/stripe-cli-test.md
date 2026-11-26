@@ -15,8 +15,7 @@ You need the [Stripe CLI](https://docs.stripe.com/stripe-cli), signed in with
 ## 1. Start Hookline
 
 `.env` needs every variable in `.env.example`, with `PUBLIC_BASE_URL` set to
-`http://localhost:3000`. Fill in `ADMIN_API_KEY` and `SECRET_ENCRYPTION_KEY`; run this
-once for each:
+`http://localhost:3000`. Fill in `SECRET_ENCRYPTION_KEY` with the output of this:
 
 ```powershell
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
@@ -28,8 +27,11 @@ Then, from the repository root:
 docker compose up -d --wait
 pnpm install
 pnpm db:migrate
+pnpm api-key:create --name stripe-cli-test
 pnpm dev:api
 ```
+
+`api-key:create` prints an API key once. Keep it for step 2.
 
 Leave it running. Run the next steps in a second terminal, also in the repository root.
 
@@ -37,9 +39,12 @@ Leave it running. Run the next steps in a second terminal, also in the repositor
 
 ```powershell
 $api = 'http://localhost:3000'
-$adminKey = (Get-Content .env | Where-Object { $_ -like 'ADMIN_API_KEY=*' }).Split('=', 2)[1]
-$admin = @{ Authorization = "Bearer $adminKey" }
-$source = Invoke-RestMethod -Method Post -Uri "$api/sources" -Headers $admin -ContentType 'application/json' -Body (@{ name = 'stripe-cli'; provider = 'stripe' } | ConvertTo-Json)
+$apiKey = Read-Host 'API key from step 1'
+```
+
+```powershell
+$auth = @{ Authorization = "Bearer $apiKey" }
+$source = Invoke-RestMethod -Method Post -Uri "$api/sources" -Headers $auth -ContentType 'application/json' -Body (@{ name = 'stripe-cli'; provider = 'stripe' } | ConvertTo-Json)
 $source
 ```
 
@@ -53,8 +58,8 @@ To see a delivery as well as an event, add a destination and a route. The delive
 See [receiving-webhooks.md](receiving-webhooks.md).
 
 ```powershell
-$destination = Invoke-RestMethod -Method Post -Uri "$api/destinations" -Headers $admin -ContentType 'application/json' -Body (@{ name = 'example'; url = 'https://example.com/hook' } | ConvertTo-Json)
-Invoke-RestMethod -Method Post -Uri "$api/routes" -Headers $admin -ContentType 'application/json' -Body (@{ sourceId = $source.id; destinationId = $destination.id } | ConvertTo-Json)
+$destination = Invoke-RestMethod -Method Post -Uri "$api/destinations" -Headers $auth -ContentType 'application/json' -Body (@{ name = 'example'; url = 'https://example.com/hook' } | ConvertTo-Json)
+Invoke-RestMethod -Method Post -Uri "$api/routes" -Headers $auth -ContentType 'application/json' -Body (@{ sourceId = $source.id; destinationId = $destination.id } | ConvertTo-Json)
 ```
 
 ## 3. Start forwarding
@@ -79,7 +84,7 @@ $signingSecret = Read-Host 'Signing secret from stripe listen'
 ```
 
 ```powershell
-Invoke-RestMethod -Method Put -Uri "$api/sources/$($source.id)/signing-secret" -Headers $admin -ContentType 'application/json' -Body (@{ signingSecret = $signingSecret } | ConvertTo-Json)
+Invoke-RestMethod -Method Put -Uri "$api/sources/$($source.id)/signing-secret" -Headers $auth -ContentType 'application/json' -Body (@{ signingSecret = $signingSecret } | ConvertTo-Json)
 ```
 
 Success is a 204 with no output.
