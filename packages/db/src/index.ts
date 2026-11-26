@@ -1,3 +1,4 @@
+export * from './auth-login.js';
 export * from './client.js';
 export * from './default-workspace.js';
 export * from './run-migrations.js';

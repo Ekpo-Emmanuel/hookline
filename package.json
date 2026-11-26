@@ -19,7 +19,8 @@
     "dev:api": "tsc -b && pnpm --filter @hookline/api start",
     "dev:worker": "tsc -b && pnpm --filter @hookline/worker start",
     "db:generate": "pnpm --filter @hookline/db run generate",
-    "db:migrate": "pnpm --filter @hookline/db run migrate"
+    "db:migrate": "pnpm --filter @hookline/db run migrate",
+    "db:auth-login": "pnpm --filter @hookline/db run auth-login"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
