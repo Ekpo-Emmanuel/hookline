@@ -11,7 +11,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { REPLAY_BATCH, type ReplayFilter } from '@/lib/action-input';
+import type { ReplayFilter } from '@/lib/action-input';
+import { REPLAY_BATCH } from '@/lib/limits';
 import { previewReplay, replayDelivery, replayMatching } from '@/lib/actions';
 import { ActionError, ActionStatus } from './messages';
 import { useAction } from './use-action';

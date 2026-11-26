@@ -31,6 +31,10 @@ describe('every page behind the login', () => {
   });
 });
 
+/** A value import, from a module that loads zod. */
+const ZOD_IMPORT =
+  /^import (?!type )[^;]*from '(zod|@hookline\/shared\/api|@\/lib\/(action-input|query|api[a-z-]*))';/m;
+
 const LINK_TAG = /<Link\b[^>]*/g;
 
 describe('untrusted data', () => {
@@ -53,6 +57,23 @@ describe('untrusted data', () => {
 
     // Each automatic refresh would otherwise fetch every visible link again.
     for (const link of links) expect(link).toContain('prefetch={false}');
+  });
+
+  it.each(sources)('keeps zod out of the browser: %s', (file) => {
+    const source = readFileSync(`${root}/${file}`, 'utf8');
+    if (!source.startsWith("'use client'")) return;
+    // zod tries eval when it loads, which the policy blocks and reports. Types are fine.
+    expect(source).not.toMatch(ZOD_IMPORT);
+  });
+
+  it('would catch such an import', () => {
+    // Guards the pattern itself: one that matched nothing would pass every file.
+    expect("import { PROVIDERS } from '@hookline/shared/api';").toMatch(ZOD_IMPORT);
+    expect("import { REPLAY_BATCH, type ReplayFilter } from '@/lib/action-input';").toMatch(
+      ZOD_IMPORT,
+    );
+    expect("import type { ReplayFilter } from '@/lib/action-input';").not.toMatch(ZOD_IMPORT);
+    expect("import { PROVIDERS } from '@hookline/shared/values';").not.toMatch(ZOD_IMPORT);
   });
 
   it.each(sources)('is never inserted as HTML by %s', (file) => {

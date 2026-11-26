@@ -14,7 +14,6 @@ import {
   type DestinationInput,
   destinationInput,
   idInput,
-  REPLAY_BATCH,
   type ReplayFilter,
   replayFilterInput,
   type RouteInput,
@@ -25,6 +24,7 @@ import {
 } from './action-input';
 import { apiSend } from './api-client';
 import { loadApiConfig } from './api-config';
+import { REPLAY_BATCH } from './limits';
 import { requireSession } from './auth';
 import { type ActionResult, failure, invalidInput } from './action-result';
 

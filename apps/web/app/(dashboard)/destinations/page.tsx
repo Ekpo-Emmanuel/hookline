@@ -34,13 +34,14 @@ export default async function DestinationsPage() {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
+              {/* Near the start, so that they are in view without scrolling the table. */}
+              <TableHead>Actions</TableHead>
               <TableHead>URL</TableHead>
               <TableHead>Health</TableHead>
               <TableHead>Failures in a row</TableHead>
               <TableHead>Paused since</TableHead>
               <TableHead>Next probe</TableHead>
               <TableHead>Created</TableHead>
-              <TableHead>Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -50,6 +51,13 @@ export default async function DestinationsPage() {
                   <TextLink href={`/deliveries?destinationId=${destination.id}`}>
                     {visible(destination.name)}
                   </TextLink>
+                </TableCell>
+                <TableCell>
+                  <PauseResume
+                    id={destination.id}
+                    name={visible(destination.name)}
+                    paused={destination.circuit.pausedAt !== null}
+                  />
                 </TableCell>
                 <TableCell>{visible(destination.url)}</TableCell>
                 <TableCell>
@@ -66,13 +74,6 @@ export default async function DestinationsPage() {
                 </TableCell>
                 <TableCell>
                   <Time value={destination.createdAt} />
-                </TableCell>
-                <TableCell>
-                  <PauseResume
-                    id={destination.id}
-                    name={visible(destination.name)}
-                    paused={destination.circuit.pausedAt !== null}
-                  />
                 </TableCell>
               </TableRow>
             ))}

@@ -4,7 +4,7 @@
  * The creation forms. Each says method="post": if one were submitted before React had
  * loaded, the browser's default GET would put a secret into the address.
  */
-import { PROVIDERS } from '@hookline/shared/api';
+import { PROVIDERS } from '@hookline/shared/values';
 import { type SubmitEvent, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
