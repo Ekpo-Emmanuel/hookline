@@ -51,11 +51,26 @@ destinations.
 
 - **Tables:** `workspaces`, `api_keys`, `sources`, `destinations`, `routes`, `events`,
   `deliveries`, `delivery_attempts`. Add each in the phase that needs it.
-- **Workspace scope:** `sources` and `destinations` have `workspace_id`. `events` and
-  `deliveries` inherit scope through `source_id`. One default workspace is seeded by a
-  migration (`DEFAULT_WORKSPACE_ID`). API keys and per-tenant limits wait for Phase 5.
-  `routes` carries `workspace_id` and enforces in the database that it links rows of
-  one workspace.
+- **Workspace scope:** `sources`, `destinations`, `routes`, `events` and
+  `deliveries` all have `workspace_id`. Composite foreign keys keep them consistent: a
+  route links a source and destination of its workspace, an event belongs to its
+  source's, and a delivery to that of both its event and its destination. (Phase 5a
+  reversed the earlier choice to let events and deliveries inherit it through
+  `source_id`.) One default workspace is seeded by a migration
+  (`DEFAULT_WORKSPACE_ID`). There is **no row-level security**: the filter in each query
+  is what isolates reads, and `tenant-isolation.test.ts` is its guard.
+- **Cost of the workspace columns** (5a, synthetic local data): ingesting one event
+  with 3 deliveries and a 2 KB body wrote 3,744 bytes of WAL against 3,465 before
+  (+8%; throwaway Postgres, disk syncing and full-page writes off). Throughput: median
+  6% slower in paired rounds, but faster in 11 of 30, so no firm figure. Rewritten
+  tables with their indexes: events 146 to 205 MB, deliveries 171 to 192 MB for 600,000
+  rows each. The migration took 106 s on that data.
+- **Another workspace's ID answers 404**, never 403 or 409. A list filtered by one is
+  empty. Check ownership before a write whose constraints could answer first: Postgres
+  checks a unique constraint before foreign keys, which once let `POST /routes` tell
+  that another workspace's route existed.
+- **Every management route must have an entry in `tenant-isolation.test.ts`**, which
+  fails for a route that Express has and the table does not.
 - **Attempts:** `delivery_attempts` has one row per claim, with a null outcome while it
   runs. Nothing deletes rows in Phase 2.
 - **Retries:** 12 attempts. Delay after failure n is min(6 h, 10 s x 4^(n-1)) with
@@ -147,10 +162,18 @@ destinations.
   - **Keyset pagination** on (time, id), newest first, 50 by default, 100 at most, no
     totals. Cursors keep Postgres microseconds. Unknown query parameters are refused.
   - **Scope:** the admin guard supplies `workspaceId`; every management read and write
-    takes it. Deliveries must match it through both the event's source and the
-    destination.
+    filters on the row's own `workspace_id`.
 - **Indexes are added only for a measured need** (a read over 50 ms on 600,000 rows).
-  Ask before copying source or event columns onto `deliveries`.
+  Ask before copying source or event columns onto `deliveries`. Lists are indexed by
+  `workspace_id` first. Re-tested in 5a with workspaces of 495,000, 100,000 and 5,000
+  deliveries: removing any of the four workspace-led indexes makes reads take 100 ms to
+  1.1 s. `deliveries_pending_created_at_id` (not led by workspace) stays for the expiry
+  pass (362 ms without it) and the large workspace's pending list (83 ms).
+  `deliveries_destination_id_created_at_id` stays for a large workspace's pending list
+  of one destination (68 to 78 ms without it, 6 to 8 ms with it), although a small
+  workspace's destination list is then slower (about 43 ms against 1 ms). A second,
+  workspace-led pending index was not added: it made another read slower in the same
+  test.
 - A pending delivery always has `next_attempt_at`. New deliveries use `now()`, so the
   sweeper recovers them if enqueueing fails after commit.
 - **The guarantee is at-least-once.** A worker can crash after the destination accepts
@@ -221,6 +244,39 @@ destinations.
   lost adds, a wiped Redis, crashed workers, probes and recovery.
 - **Ingest** enqueues after its commit, in parallel, and answers 200 even if that fails.
 - **Worker:** 20 concurrent jobs and up to 20 database connections.
+
+## Phase 5 decisions (multi-tenancy and auth)
+
+Approved design. Built in this order, each merged before the next starts: **5a**
+workspace columns, scoping and isolation tests; **5b** Better Auth and the
+dashboard-to-API token; **5c** API keys; **5e** rate limits, quotas, fair sweeping and
+the token lookup before the body. **5d, the audit log, is optional and comes after the
+AWS deployment.**
+
+- **Sign-in (5b):** Better Auth with GitHub only, in Next.js, on its own Postgres role
+  that reaches only an `auth` schema. Its defaults are not safe enough; in a trial they
+  linked a second GitHub account to a user by email, accepted an unverified email, and
+  an allow-list hook on `account.create` still left a signed-in user. So: a gate that
+  wraps GitHub's `getUserInfo` (allow list of numeric IDs in `ALLOWED_GITHUB_IDS`, and
+  a verified email), `disableImplicitLinking`, only the OAuth callback exposed over
+  HTTP, every session check also checking the allow list, 24 hour sessions with no
+  sliding renewal or cookie cache, GitHub tokens not stored. It replaces
+  `DASHBOARD_PASSWORD` and our session code.
+- **Workspaces (5b):** `workspace_members` with the one role `owner`; one workspace per
+  user, made at first sign-in. The default workspace goes only to
+  `DEFAULT_WORKSPACE_OWNER_GITHUB_ID`. No organization plugin.
+- **Dashboard to API (5b):** a 60 second Ed25519 token with user, workspace and
+  audience. The API holds only the public key and checks membership on every request.
+- **API keys (5c):** our own table. `hlk_` and 32 random bytes, stored as SHA-256, shown
+  once, with a display prefix, last use and revocation. A key cannot create or revoke
+  keys. `ADMIN_API_KEY` is removed in 5c. Until then it acts in the default workspace
+  only (`Config.adminWorkspaceId`, which no variable sets; tests change it).
+- **Limits and fairness (5e):** counters in Redis with an in-process fallback; ingest
+  checks length, then IP, then token, then the workspace's limit, then reads the body;
+  quotas per workspace; the sweeper takes turns between workspaces, and a workspace has
+  at most 10 attempts in progress.
+- **No row-level security** in Phase 5. The local role is a superuser, which it would
+  not restrict.
 
 ## Dashboard decisions (Phase 4)
 
@@ -340,16 +396,20 @@ destinations.
   deliveries of a resumed destination are scanned past in the same way until they are
   sent or their new window ends; that case was not measured. No index was added: see the
   pre-deploy checklist.
-- **Delivery stats are slow without a destination filter:** a few hundred
-  milliseconds on 600,000 rows, because they join every delivery in the window to its
-  event and source.
+- **Reads still over 50 ms** (5a, planner statistics resampled five times): unfiltered
+  7 day stats (about 150 to 190 ms for the large workspace, 52 to 60 ms for the medium
+  one); a source filter with `status=dead` in the medium workspace (67 to 88 ms,
+  because `deliveries` has no source column); a bulk replay preview by event type in
+  the large one (54 to 84 ms). The sweeper's query varies around 50 ms (38 to 66 ms).
+  No index was added for these.
 - **Sweep cap:** many busy destinations still compete for the 1000 offers of a sweep.
 - **No real `SIGTERM` on Windows.** The signal test runs on Linux only.
-- **Cross-workspace deliveries:** `routes` cannot link rows of different workspaces,
-  and ingest creates deliveries only from routes. Nothing in `deliveries` itself stops a
-  manual insert that pairs an event and a destination from different workspaces.
-  Closing this needs `workspace_id` on `events` and `deliveries`, which was rejected in
-  favor of inheriting scope through `source_id`.
+- **One missing workspace filter would leak rows.** The database refuses rows that
+  cross workspaces, but without row-level security it does not restrict reads.
+- **The sweeper is not fair between workspaces yet** (5e): in a trial, a workspace with
+  200,000 due deliveries took all 1,000 offers of a sweep.
+- **The workspace migration rewrites every event and delivery** in one transaction. Stop
+  the API and the worker first.
 - **GitHub replay protection is limited.** GitHub signs the body only: there is no
   signed timestamp, and the `X-GitHub-Delivery` header used for dedupe is unsigned. A
   captured request with a changed header is accepted as a new event. There is
@@ -364,8 +424,8 @@ destinations.
 | 1     | Ingest: Stripe and GitHub signatures, dedupe (done)         |
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
 | 3     | Recover: 3a replay, reads; 3b breaker (done)                |
-| 4     | Dashboard: 4a login; 4b reads; 4c (**current**)        |
-| 5     | Multi-tenancy                                               |
+| 4     | Dashboard: 4a login; 4b reads; 4c actions (done)            |
+| 5     | Multi-tenancy: 5a (**current**), 5b, 5c, 5e; 5d later       |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
 
 **Do not build ahead of the current phase.** SSRF blocking (rule 4) must be in place
@@ -376,6 +436,8 @@ in place before anything writes a secret.
 
 Every item must be done before Hookline is reachable from the public internet.
 
+- [ ] **Do not deploy before Phase 5e.** Until then there is one shared admin key and
+  password, no rate limits, and no fairness between workspaces.
 - [ ] **Ingest rate limiting.** `POST /i/:token` has none.
 - [ ] **Dashboard login rate limiting.** Password guesses are not limited.
 - [ ] **Dashboard deployment.** It is set up for loopback only. A deployment needs HTTPS
