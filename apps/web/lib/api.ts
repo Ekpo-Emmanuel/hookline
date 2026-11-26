@@ -5,8 +5,8 @@
 import 'server-only';
 import * as contract from '@hookline/shared/api';
 import type { z } from 'zod';
+import { apiAccess } from './api-access';
 import { apiGet, type Result } from './api-client';
-import { loadApiConfig } from './api-config';
 import { requireSession } from './auth';
 import { type BodyView, bodyView } from './untrusted';
 import { isId } from './query';
@@ -17,12 +17,17 @@ async function read<T extends z.ZodType>(
   query?: URLSearchParams,
 ): Promise<Result<z.infer<T>>> {
   await requireSession();
-  return apiGet(loadApiConfig(process.env), path, schema, query);
+  const access = await apiAccess();
+  if (!access.ok) {
+    const problem = access.problem === 'unauthorized' ? 'unauthorized' : 'unreachable';
+    return { ok: false, problem };
+  }
+  return apiGet(access.config, path, schema, query);
 }
 
 /**
  * An ID from the address bar becomes part of the API path, so only a UUID is allowed:
- * anything else could point the request, with the admin key, at another endpoint.
+ * anything else could point the request, with the user's token, at another endpoint.
  */
 async function readOne<T extends z.ZodType>(
   collection: 'deliveries' | 'events',

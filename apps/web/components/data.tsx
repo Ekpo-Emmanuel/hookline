@@ -24,7 +24,7 @@ export function PageHeader({
 const PROBLEM_TEXT: Record<Problem, string> = {
   unreachable:
     'The API did not answer. Check that it is running and that HOOKLINE_API_URL is right.',
-  unauthorized: 'The API refused the dashboard’s key. Check ADMIN_API_KEY.',
+  unauthorized: 'The API refused the dashboard. Check that its token keys match the API’s.',
   'not-found': 'The API does not know this.',
   'bad-request': 'The API refused these filters or this page link.',
   unexpected: 'The API gave an answer that the dashboard cannot read. See the server log.',

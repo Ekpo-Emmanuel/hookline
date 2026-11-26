@@ -13,9 +13,22 @@ const files = readdirSync(app, { recursive: true, encoding: 'utf8' }).map((file)
   file.replaceAll('\\', '/'),
 );
 
+const CALLBACK = 'api/auth/callback/github/route.ts';
+
+describe('what Better Auth serves over HTTP', () => {
+  it('is the GitHub callback alone, for GET alone', () => {
+    expect(files.filter((file) => /(^|\/)route\.ts$/.test(file))).toEqual([CALLBACK]);
+    const source = readFileSync(`${app}/${CALLBACK}`, 'utf8');
+    expect(source.match(/^export .*$/gm)).toEqual([
+      'export function GET(request: Request): Promise<Response> {',
+    ]);
+  });
+});
+
 describe('every page behind the login', () => {
   const pages = files.filter(
-    (file) => /(^|\/)(page\.tsx|route\.ts)$/.test(file) && file !== 'login/page.tsx',
+    (file) =>
+      /(^|\/)(page\.tsx|route\.ts)$/.test(file) && file !== 'login/page.tsx' && file !== CALLBACK,
   );
 
   it('is found', () => {

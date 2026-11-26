@@ -9,10 +9,14 @@ import { createRequire } from 'node:module';
 import { parseEnv } from 'node:util';
 
 const DASHBOARD_VARIABLES = [
-  'DASHBOARD_PASSWORD',
-  'DASHBOARD_SESSION_SECRET',
+  'AUTH_DATABASE_URL',
+  'BETTER_AUTH_SECRET',
+  'BETTER_AUTH_URL',
+  'GITHUB_CLIENT_ID',
+  'GITHUB_CLIENT_SECRET',
+  'ALLOWED_GITHUB_IDS',
+  'DASHBOARD_TOKEN_PRIVATE_KEY',
   'HOOKLINE_API_URL',
-  'ADMIN_API_KEY',
 ];
 
 const envFile = new URL('../../../.env', import.meta.url);

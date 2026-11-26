@@ -1,13 +1,19 @@
 /** Calls to the management API. Used on the server only. */
 import { z } from 'zod';
-import type { ApiConfig } from './api-config';
 
 export const API_TIMEOUT_MS = 10_000;
+
+export interface ApiConfig {
+  /** The API's origin, without a trailing slash. */
+  baseUrl: string;
+  /** A short-lived token for one user. */
+  token: string;
+}
 
 export type Problem =
   /** No answer, or none in time. */
   | 'unreachable'
-  /** The API refused the admin key. */
+  /** The API refused the dashboard's token. */
   | 'unauthorized'
   | 'not-found'
   /** The API refused the filters or the cursor. */
@@ -34,7 +40,7 @@ export async function apiGet<T extends z.ZodType>(
   let body: unknown;
   try {
     const response = await fetch(`${config.baseUrl}${path}${search}`, {
-      headers: { authorization: `Bearer ${config.adminKey}`, accept: 'application/json' },
+      headers: { authorization: `Bearer ${config.token}`, accept: 'application/json' },
       cache: 'no-store',
       // The API never redirects. Following one could send the request somewhere else.
       redirect: 'error',
@@ -52,7 +58,7 @@ export async function apiGet<T extends z.ZodType>(
 }
 
 function failed(path: string, problem: Problem): { ok: false; problem: Problem } {
-  // The path holds IDs at most. The key, the query and the response are not logged.
+  // The path holds IDs at most. The token, the query and the response are not logged.
   if (problem !== 'not-found') console.error(`API read failed: ${path}: ${problem}`);
   return { ok: false, problem };
 }
@@ -98,7 +104,7 @@ export async function apiSend<T extends z.ZodType>(
     response = await fetch(`${config.baseUrl}${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${config.adminKey}`,
+        authorization: `Bearer ${config.token}`,
         accept: 'application/json',
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },

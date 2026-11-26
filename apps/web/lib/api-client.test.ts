@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 /** The client against a real HTTP server that answers as each test asks. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -38,8 +39,7 @@ const reply =
   };
 
 const schema = z.object({ a: z.number() });
-const get = (query?: URLSearchParams) =>
-  apiGet({ baseUrl, adminKey: KEY }, '/things', schema, query);
+const get = (query?: URLSearchParams) => apiGet({ baseUrl, token: KEY }, '/things', schema, query);
 
 describe('the API client', () => {
   it('sends the key and the query, and returns what matches the schema', async () => {
@@ -81,7 +81,7 @@ describe('the API client', () => {
   it('reports an API that is not there', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    const result = await apiGet({ baseUrl: 'http://127.0.0.1:1', adminKey: KEY }, '/x', schema);
+    const result = await apiGet({ baseUrl: 'http://127.0.0.1:1', token: KEY }, '/x', schema);
 
     expect(result).toEqual({ ok: false, problem: 'unreachable' });
   });
@@ -97,8 +97,11 @@ describe('the API client', () => {
 });
 
 describe('the API configuration', () => {
-  const load = (url: string | undefined, key: string | undefined = KEY) =>
-    loadApiConfig({ HOOKLINE_API_URL: url, ADMIN_API_KEY: key });
+  const privateKey = generateKeyPairSync('ed25519')
+    .privateKey.export({ format: 'der', type: 'pkcs8' })
+    .toString('base64');
+  const load = (url: string | undefined, key: string | undefined = privateKey) =>
+    loadApiConfig({ HOOKLINE_API_URL: url, DASHBOARD_TOKEN_PRIVATE_KEY: key });
 
   it.each([
     ['https://api.example.com', 'https://api.example.com'],
@@ -107,7 +110,7 @@ describe('the API configuration', () => {
     ['http://localhost:3000', 'http://localhost:3000'],
     ['http://[::1]:3000', 'http://[::1]:3000'],
   ])('accepts %s', (url, baseUrl) => {
-    expect(load(url)).toEqual({ baseUrl, adminKey: KEY });
+    expect(load(url)).toMatchObject({ baseUrl });
   });
 
   it.each([
@@ -123,9 +126,9 @@ describe('the API configuration', () => {
     expect(() => load(url)).toThrow('HOOKLINE_API_URL');
   });
 
-  it('refuses a short key without printing it', () => {
-    expect(() => load('https://api.example.com', 'short')).toThrow(
-      /ADMIN_API_KEY: must be at least 32 characters$/,
+  it('refuses a value that is not a private key, without printing it', () => {
+    expect(() => load('https://api.example.com', 'c2VjcmV0')).toThrow(
+      /DASHBOARD_TOKEN_PRIVATE_KEY: must be an Ed25519 private key, base64$/,
     );
   });
 });

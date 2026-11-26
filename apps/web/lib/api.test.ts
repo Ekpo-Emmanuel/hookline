@@ -15,6 +15,10 @@ import { BODY_LIMIT_BYTES } from './untrusted';
 const session = { valid: true };
 
 vi.mock('server-only', () => ({}));
+vi.mock('./api-access', () => ({
+  apiAccess: () =>
+    Promise.resolve({ ok: true, config: { baseUrl: 'http://127.0.0.1:3000', token: 't' } }),
+}));
 vi.mock('./auth', () => ({
   requireSession: () =>
     session.valid ? Promise.resolve() : Promise.reject(new Error('redirect:/login')),
@@ -28,8 +32,6 @@ beforeEach(() => {
   fetched.mockReset();
   fetched.mockImplementation(() => Promise.resolve(new Response('[]')));
   vi.stubGlobal('fetch', fetched);
-  vi.stubEnv('HOOKLINE_API_URL', 'http://127.0.0.1:3000');
-  vi.stubEnv('ADMIN_API_KEY', 'k'.repeat(32));
 });
 
 afterEach(() => {
