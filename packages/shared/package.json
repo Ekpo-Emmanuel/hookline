@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./api": {
+      "types": "./dist/api.d.ts",
+      "default": "./dist/api.js"
+    },
     "./secrets": {
       "types": "./dist/secrets.d.ts",
       "default": "./dist/secrets.js"
@@ -23,5 +27,8 @@
   },
   "devDependencies": {
     "stripe": "^23.2.0"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

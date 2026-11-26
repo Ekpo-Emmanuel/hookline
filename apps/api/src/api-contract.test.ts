@@ -1,0 +1,113 @@
+/**
+ * Real responses against the schemas that the dashboard reads them with. Parsing drops
+ * fields that a schema does not name, so comparing the result with the response also
+ * catches a field that was added to the API alone.
+ */
+import { attemptOutcome, circuitState, deadReason, deliveryAttempts } from '@hookline/db';
+import { deliveryStatus, destinationCircuits, sourceProvider } from '@hookline/db';
+import * as contract from '@hookline/shared/api';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+import { startTestApp } from './test-app.js';
+import { createDelivery, createDestination, createSource } from './testing/seed.js';
+
+let app: Awaited<ReturnType<typeof startTestApp>>;
+let deliveryId: string;
+let eventId: string;
+
+beforeAll(async () => {
+  app = await startTestApp();
+  const sourceId = await createSource(app.db);
+  const destinationId = await createDestination(app.db);
+  const route = await app.admin('POST', '/routes', { sourceId, destinationId });
+  expect(route.status, route.text).toBe(201);
+  // An open and paused circuit, so that its times are not all null.
+  await app.db
+    .update(destinationCircuits)
+    .set({
+      state: 'open',
+      openedAt: sql`now()`,
+      cooldownMs: 30_000,
+      nextProbeAt: sql`now()`,
+      pausedAt: sql`now()`,
+      consecutiveFailures: 5,
+    })
+    .where(eq(destinationCircuits.destinationId, destinationId));
+
+  // Two of each, so that a page of one has a cursor.
+  await createDelivery(app.db, { sourceId, destinationId, status: 'delivered' });
+  deliveryId = await createDelivery(app.db, {
+    sourceId,
+    destinationId,
+    status: 'dead',
+    attemptCount: 2,
+  });
+  await app.db.insert(deliveryAttempts).values([
+    { deliveryId, attemptNumber: 1 },
+    {
+      deliveryId,
+      attemptNumber: 2,
+      isProbe: true,
+      finishedAt: sql`now()`,
+      outcome: 'http_error',
+      responseStatus: 500,
+      responseSnippet: 'no',
+      error: 'failed',
+      resolvedAddress: '203.0.113.1',
+      durationMs: 12,
+    },
+  ]);
+  const delivery = await app.admin('GET', `/deliveries/${deliveryId}`);
+  eventId = (delivery.body as { eventId: string }).eventId;
+});
+
+afterAll(async () => {
+  await app.stop();
+});
+
+async function expectMatch(path: string, schema: z.ZodType) {
+  const response = await app.admin('GET', path);
+  expect(response.status, response.text).toBe(200);
+  expect(schema.parse(response.body)).toEqual(response.body);
+  return response.body;
+}
+
+describe('the read responses match the schemas', () => {
+  it.each([
+    ['/sources', contract.sourceListSchema],
+    ['/destinations', contract.destinationListSchema],
+    ['/routes', contract.routeListSchema],
+    ['/deliveries/stats', contract.deliveryStatsSchema],
+  ])('%s', async (path, schema) => {
+    await expectMatch(path, schema);
+  });
+
+  it.each([
+    ['/deliveries?limit=1', contract.deliveryPageSchema],
+    ['/deliveries?status=dead&sort=died', contract.deliveryPageSchema],
+    ['/events?limit=1', contract.eventPageSchema],
+  ])('%s, with rows', async (path, schema) => {
+    const body = (await expectMatch(path, schema)) as { items: unknown[] };
+
+    expect(body.items).toHaveLength(1);
+  });
+
+  it('a delivery with a finished and an unfinished attempt', async () => {
+    const body = await expectMatch(`/deliveries/${deliveryId}`, contract.deliveryDetailSchema);
+
+    expect((body as { attempts: { items: unknown[] } }).attempts.items).toHaveLength(2);
+  });
+
+  it('an event with its headers, body and deliveries', async () => {
+    await expectMatch(`/events/${eventId}`, contract.eventDetailSchema);
+  });
+
+  it('with the same values as the database enums', () => {
+    expect(contract.PROVIDERS).toEqual(sourceProvider.enumValues);
+    expect(contract.DELIVERY_STATUSES).toEqual(deliveryStatus.enumValues);
+    expect(contract.DEAD_REASONS).toEqual(deadReason.enumValues);
+    expect(contract.CIRCUIT_STATES).toEqual(circuitState.enumValues);
+    expect(contract.ATTEMPT_OUTCOMES).toEqual(attemptOutcome.enumValues);
+  });
+});
