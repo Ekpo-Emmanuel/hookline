@@ -21,7 +21,7 @@ afterAll(async () => {
 type Provider = 'github' | 'stripe';
 
 async function create<T>(path: string, body: unknown): Promise<T> {
-  const response = await app.admin('POST', path, body);
+  const response = await app.call('POST', path, body);
   expect(response.status).toBe(201);
   return response.body as T;
 }
@@ -301,7 +301,7 @@ describe('rejected requests', () => {
     expect((await post(path, body, githubHeaders(body))).status).toBe(401);
     await expectNothingStored(source.id);
 
-    await app.admin('PUT', `/sources/${source.id}/signing-secret`, { signingSecret: secret });
+    await app.call('PUT', `/sources/${source.id}/signing-secret`, { signingSecret: secret });
     expect((await post(path, body, githubHeaders(body))).status).toBe(200);
   });
 
@@ -389,7 +389,7 @@ describe('body limits', () => {
   });
 
   it('does not apply the raw parser to the management API', async () => {
-    const response = await app.admin('POST', '/sources', { name: 'json', provider: 'github' });
+    const response = await app.call('POST', '/sources', { name: 'json', provider: 'github' });
 
     expect(response.status).toBe(201);
   });

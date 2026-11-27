@@ -1,6 +1,6 @@
 import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { AdminGuard } from '../admin.guard.js';
+import { ManagementGuard } from '../management.guard.js';
 import { filterFields } from '../deliveries/delivery-filter.js';
 import { limitField } from '../pagination.js';
 import { parseInput, uuid } from '../validation.js';
@@ -20,7 +20,7 @@ const listQuery = z.strictObject({
 });
 
 @Controller('events')
-@UseGuards(AdminGuard)
+@UseGuards(ManagementGuard)
 export class EventsController {
   constructor(private readonly eventsService: EventsService) {}
 

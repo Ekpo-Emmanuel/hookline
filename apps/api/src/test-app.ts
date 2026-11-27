@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { DEFAULT_WORKSPACE_ID, insertApiKey } from '@hookline/db';
 import { createTestDatabase } from '@hookline/db/testing';
 import { deleteQueueKeys, newQueuePrefix, testRedisUrl } from '@hookline/queue/testing';
 import { loadConfig } from './config.js';
@@ -6,12 +7,12 @@ import { createApp } from './create-app.js';
 import { DeliveryQueueService } from './queue.module.js';
 
 /** A management request, authorized unless `authorization` says otherwise. */
-function managementClient(baseUrl: string, adminApiKey: string) {
+function managementClient(baseUrl: string, apiKey: string) {
   return async (
     method: string,
     path: string,
     body?: unknown,
-    authorization: string | null = `Bearer ${adminApiKey}`,
+    authorization: string | null = `Bearer ${apiKey}`,
   ) => {
     const response = await fetch(`${baseUrl}${path}`, {
       method,
@@ -33,13 +34,11 @@ function managementClient(baseUrl: string, adminApiKey: string) {
 /** The real application over real HTTP, on a throwaway Postgres database. */
 export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
   const database = await createTestDatabase();
-  const adminApiKey = randomBytes(32).toString('hex');
   const dashboardKeys = generateKeyPairSync('ed25519');
   const config = loadConfig({
     DATABASE_URL: database.url,
     REDIS_URL: testRedisUrl(),
     QUEUE_PREFIX: newQueuePrefix(),
-    ADMIN_API_KEY: adminApiKey,
     SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     PUBLIC_BASE_URL: 'https://hooks.example.test',
     DASHBOARD_TOKEN_PUBLIC_KEY: dashboardKeys.publicKey
@@ -51,23 +50,14 @@ export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
   await app.listen(0, '127.0.0.1');
   const baseUrl = await app.getUrl();
 
-  const admin = managementClient(baseUrl, adminApiKey);
-  const others: Awaited<ReturnType<typeof createApp>>[] = [];
-
-  /**
-   * Another instance on the same database whose admin key acts in `workspaceId`. No
-   * environment variable can do this: it exists for tests of isolation.
-   */
-  const actingAs = async (workspaceId: string) => {
-    const other = await createApp({ ...config, adminWorkspaceId: workspaceId }, false);
-    others.push(other);
-    await other.listen(0, '127.0.0.1');
-    const url = await other.getUrl();
-    return { app: other, baseUrl: url, admin: managementClient(url, adminApiKey) };
-  };
+  /** A new API key of a workspace, made as the local command makes one. */
+  const newApiKey = async (workspaceId: string) =>
+    (await insertApiKey(database.db, { workspaceId, name: 'test', createdBy: null })).key;
+  const apiKey = await newApiKey(DEFAULT_WORKSPACE_ID);
+  /** A management request, with the default workspace's key unless told otherwise. */
+  const call = managementClient(baseUrl, apiKey);
 
   const stop = async () => {
-    for (const other of others) await other.close();
     await app.close();
     await database.drop();
     await deleteQueueKeys(testRedisUrl(), config.queuePrefix);
@@ -83,5 +73,16 @@ export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
   /** The dashboard's half of the token key pair. */
   const dashboardPrivateKey = dashboardKeys.privateKey;
   const db = database.db;
-  return { app, db, config, baseUrl, admin, actingAs, queueReady, stop, dashboardPrivateKey };
+  return {
+    app,
+    db,
+    config,
+    baseUrl,
+    apiKey,
+    newApiKey,
+    call,
+    queueReady,
+    stop,
+    dashboardPrivateKey,
+  };
 }

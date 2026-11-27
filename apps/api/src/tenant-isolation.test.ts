@@ -1,9 +1,10 @@
 /**
- * Every management route, tried from one workspace against another's rows. The table
- * below must name every route that the application registers, so a new route fails
- * this test until someone has said how it is isolated.
+ * Every management route, tried from one workspace against another's rows, and with
+ * every kind of credential. The table below must name every route that the application
+ * registers, so a new route fails this test until someone has said how it is isolated.
  */
 import { randomUUID } from 'node:crypto';
+import { insertApiKey } from '@hookline/db';
 import { signDashboardToken } from '@hookline/shared/dashboard-token';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -19,7 +20,7 @@ import {
 } from './testing/seed.js';
 
 type App = Awaited<ReturnType<typeof startTestApp>>;
-type Client = App['admin'];
+type Client = App['call'];
 
 /** One workspace's rows, with the IDs that an attacker would need. */
 interface Rows {
@@ -30,13 +31,18 @@ interface Rows {
   eventId: string;
   deadId: string;
   pendingId: string;
+  apiKeyId: string;
+  apiKeyPrefix: string;
 }
 
 let app: App;
 let attacker: Client;
 /** The two ways to act in my workspace, each attacked with in turn. */
-let byAdminKey: Client;
+let byApiKey: Client;
 let byMemberToken: Client;
+let attackingWithKey = true;
+let myKey: string;
+const keys = new Map<string, string>();
 let myUserId: string;
 let mine: Rows;
 let theirs: Rows;
@@ -56,7 +62,11 @@ async function seed(workspaceId: string): Promise<Rows> {
     status: 'dead',
   });
   const pendingId = await createDelivery(app.db, { sourceId, destinationId });
+  const { key, row } = await insertApiKey(app.db, { workspaceId, name: 'k', createdBy: null });
+  keys.set(workspaceId, key);
   return {
+    apiKeyId: row.id,
+    apiKeyPrefix: row.displayPrefix,
     workspaceId,
     sourceId,
     destinationId,
@@ -77,6 +87,7 @@ async function snapshot({ workspaceId }: Rows): Promise<string> {
     sql`SELECT * FROM routes WHERE workspace_id = ${workspaceId} ORDER BY id`,
     sql`SELECT * FROM events WHERE workspace_id = ${workspaceId} ORDER BY id`,
     sql`SELECT * FROM deliveries WHERE workspace_id = ${workspaceId} ORDER BY id`,
+    sql`SELECT * FROM api_keys WHERE workspace_id = ${workspaceId} ORDER BY id`,
   ];
   const results = [];
   for (const query of tables) results.push((await app.db.execute(query)).rows);
@@ -87,26 +98,29 @@ beforeAll(async () => {
   app = await startTestApp();
   mine = await seed(await createWorkspace(app.db));
   theirs = await seed(await createWorkspace(app.db));
-  byAdminKey = (await app.actingAs(mine.workspaceId)).admin;
+  myKey = keys.get(mine.workspaceId) ?? '';
   myUserId = await createUser(app.db);
   await addMember(app.db, mine.workspaceId, myUserId);
-  // Sent to the instance whose admin key acts in the default workspace, so that only
-  // the token can put the request in my workspace. Signed anew each time.
+  // The test app's own key is of the default workspace, so only these credentials can
+  // put a request in my workspace. The token is signed anew each time.
+  byApiKey = (method, path, body, authorization) =>
+    app.call(method, path, body, authorization === undefined ? `Bearer ${myKey}` : authorization);
   byMemberToken = async (method, path, body, authorization) =>
-    app.admin(
+    app.call(
       method,
       path,
       body,
-      authorization === undefined
-        ? `Bearer ${await signDashboardToken(app.dashboardPrivateKey, {
-            purpose: 'management',
-            userId: myUserId,
-            workspaceId: mine.workspaceId,
-          })}`
-        : authorization,
+      authorization === undefined ? await memberToken(mine.workspaceId) : authorization,
     );
-  attacker = byAdminKey;
+  attacker = byApiKey;
 });
+
+const memberToken = async (workspaceId: string) =>
+  `Bearer ${await signDashboardToken(app.dashboardPrivateKey, {
+    purpose: 'management',
+    userId: myUserId,
+    workspaceId,
+  })}`;
 
 afterAll(async () => {
   await app.stop();
@@ -144,6 +158,21 @@ const items = async (path: string) => ((await answered(path)) as { items: unknow
 
 /** Keyed as Express names routes. Each entry tries to reach the other workspace. */
 const ATTACKS: Record<string, () => Promise<void>> = {
+  'GET /api-keys': () => listsOnlyMine('/api-keys', mine.apiKeyId),
+  'POST /api-keys': async () => {
+    const response = await attacker('POST', '/api-keys', {
+      name: 'planted',
+      workspaceId: theirs.workspaceId,
+    });
+    // A key may not make keys at all. A user may, but cannot choose the workspace.
+    expect(response.status, response.text).toBe(attackingWithKey ? 403 : 400);
+  },
+  'POST /api-keys/:id/revoke': async () => {
+    const response = await attacker('POST', `/api-keys/${theirs.apiKeyId}/revoke`);
+    expect(response.status, response.text).toBe(attackingWithKey ? 403 : 404);
+    expectNothingOfTheirs(response.text);
+  },
+
   'GET /sources': () => listsOnlyMine('/sources', mine.sourceId),
   'POST /sources': async () => {
     // The body cannot choose a workspace.
@@ -243,10 +272,13 @@ const ATTACKS: Record<string, () => Promise<void>> = {
   },
 };
 
+/** An API key gets 403 here: only a signed-in user may. */
+const USERS_ONLY = ['POST /api-keys', 'POST /api-keys/:id/revoke'];
+
 /** Takes a user, not a workspace, and has tests of its own: workspaces.test.ts. */
 const NOT_SCOPED = ['POST /dashboard/workspace'];
 
-/** Authenticated by the provider's signature and the source's token, not by a key. */
+/** Authenticated by the provider's signature and the source's token, nothing else. */
 const NOT_MANAGEMENT = ['POST /i/:token'];
 
 interface Layer {
@@ -273,9 +305,10 @@ describe('tenant isolation', () => {
     );
   });
 
-  describe.each(['the admin key', "a member's token"])('with %s', (credential) => {
+  describe.each(['an API key', "a member's token"])('with %s', (credential) => {
     beforeAll(async () => {
-      attacker = credential === 'the admin key' ? byAdminKey : byMemberToken;
+      attackingWithKey = credential === 'an API key';
+      attacker = attackingWithKey ? byApiKey : byMemberToken;
       // The earlier round replayed my dead delivery.
       await app.db.execute(
         sql`UPDATE deliveries SET status = 'dead', next_attempt_at = NULL, dead_at = now(),
@@ -292,45 +325,76 @@ describe('tenant isolation', () => {
     });
   });
 
-  it.each(Object.keys(ATTACKS))('%s refuses a token for a workspace not mine', async (route) => {
-    const [method = '', template = ''] = route.split(' ');
-    const token = await signDashboardToken(app.dashboardPrivateKey, {
-      purpose: 'management',
-      userId: myUserId,
-      workspaceId: theirs.workspaceId,
-    });
-    const before = await snapshot(theirs);
-
-    const response = await app.admin(
-      method,
-      template.replace(':id', theirs.destinationId),
-      undefined,
-      `Bearer ${token}`,
-    );
-
-    expect(response.status).toBe(401);
-    expectNothingOfTheirs(response.text);
-    expect(await snapshot(theirs)).toBe(before);
-  });
-
   it('would notice a change: the same actions work on rows of my own', async () => {
-    const victim = await app.actingAs(theirs.workspaceId);
     const before = await snapshot(theirs);
 
-    const paused = await victim.admin('POST', `/destinations/${theirs.destinationId}/pause`);
+    const paused = await app.call(
+      'POST',
+      `/destinations/${theirs.destinationId}/pause`,
+      undefined,
+      `Bearer ${keys.get(theirs.workspaceId) ?? ''}`,
+    );
 
     expect(paused.status).toBe(200);
     expect(await snapshot(theirs)).not.toBe(before);
   });
 
-  it.each(Object.keys(ATTACKS))('%s needs a credential', async (route) => {
-    const [method = '', template = ''] = route.split(' ');
-    const path = template.replace(':id', randomUUID());
+  describe.each(Object.keys(CREDENTIALS))('each route with %s', (credential) => {
+    it.each([...Object.keys(ATTACKS), ...NOT_SCOPED])('%s', async (route) => {
+      const [method = '', template = ''] = route.split(' ');
+      const expected = expectedStatus(route, credential);
+      // A refused credential aims at their row. An accepted one gets an ID that is
+      // nobody's, and no body, so that it changes nothing.
+      const id = expected === 'accepted' ? randomUUID() : theirs.destinationId;
+      const authorization = await CREDENTIALS[credential]?.();
+      const before = await snapshot(theirs);
 
-    for (const authorization of [null, `Bearer ${'x'.repeat(64)}`]) {
-      const response = await attacker(method, path, undefined, authorization);
+      const response = await app.call(
+        method,
+        template.replace(':id', id),
+        undefined,
+        authorization ?? null,
+      );
 
-      expect(response.status).toBe(401);
-    }
+      if (expected === 'accepted') {
+        expect([200, 400, 404], response.text).toContain(response.status);
+      } else {
+        expect(response.status, response.text).toBe(expected);
+      }
+      expectNothingOfTheirs(response.text);
+      expect(await snapshot(theirs)).toBe(before);
+    });
   });
 });
+
+/** Every kind of credential that can arrive, as the Authorization header. */
+const CREDENTIALS: Record<string, () => Promise<string | null>> = {
+  'an API key': () => Promise.resolve(`Bearer ${myKey}`),
+  "a member's token": () => memberToken(mine.workspaceId),
+  'a revoked API key': async () => {
+    const { key, row } = await insertApiKey(app.db, {
+      workspaceId: mine.workspaceId,
+      name: 'revoked',
+      createdBy: myUserId,
+    });
+    await app.db.execute(sql`UPDATE api_keys SET revoked_at = now() WHERE id = ${row.id}`);
+    return `Bearer ${key}`;
+  },
+  'an unknown API key': () => Promise.resolve(`Bearer hlk_${'x'.repeat(43)}`),
+  'a token for a workspace not mine': () => memberToken(theirs.workspaceId),
+  'an onboarding token': async () =>
+    `Bearer ${await signDashboardToken(app.dashboardPrivateKey, {
+      purpose: 'onboarding',
+      userId: myUserId,
+    })}`,
+  'no credential': () => Promise.resolve(null),
+};
+
+function expectedStatus(route: string, credential: string): 'accepted' | 401 | 403 {
+  if (NOT_SCOPED.includes(route)) {
+    return credential === 'an onboarding token' ? 'accepted' : 401;
+  }
+  if (credential === "a member's token") return 'accepted';
+  if (credential === 'an API key') return USERS_ONLY.includes(route) ? 403 : 'accepted';
+  return 401;
+}

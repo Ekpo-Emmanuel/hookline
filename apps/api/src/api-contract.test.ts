@@ -3,14 +3,22 @@
  * fields that a schema does not name, so comparing the result with the response also
  * catches a field that was added to the API alone.
  */
+import { signDashboardToken } from '@hookline/shared/dashboard-token';
 import { attemptOutcome, circuitState, deadReason, deliveryAttempts } from '@hookline/db';
+import { DEFAULT_WORKSPACE_ID } from '@hookline/db';
 import { deliveryStatus, destinationCircuits, sourceProvider } from '@hookline/db';
 import * as contract from '@hookline/shared/api';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { startTestApp } from './test-app.js';
-import { createDelivery, createDestination, createSource } from './testing/seed.js';
+import {
+  addMember,
+  createDelivery,
+  createDestination,
+  createSource,
+  createUser,
+} from './testing/seed.js';
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
 let deliveryId: string;
@@ -20,7 +28,7 @@ beforeAll(async () => {
   app = await startTestApp();
   const sourceId = await createSource(app.db);
   const destinationId = await createDestination(app.db);
-  const route = await app.admin('POST', '/routes', { sourceId, destinationId });
+  const route = await app.call('POST', '/routes', { sourceId, destinationId });
   expect(route.status, route.text).toBe(201);
   // An open and paused circuit, so that its times are not all null.
   await app.db
@@ -58,7 +66,7 @@ beforeAll(async () => {
       durationMs: 12,
     },
   ]);
-  const delivery = await app.admin('GET', `/deliveries/${deliveryId}`);
+  const delivery = await app.call('GET', `/deliveries/${deliveryId}`);
   eventId = (delivery.body as { eventId: string }).eventId;
 });
 
@@ -67,7 +75,7 @@ afterAll(async () => {
 });
 
 async function expectMatch(path: string, schema: z.ZodType) {
-  const response = await app.admin('GET', path);
+  const response = await app.call('GET', path);
   expect(response.status, response.text).toBe(200);
   expect(schema.parse(response.body)).toEqual(response.body);
   return response.body;
@@ -111,7 +119,7 @@ describe('the read responses match the schemas', () => {
       schema: z.ZodType,
       body?: unknown,
     ) => {
-      const response = await app.admin(method, path, body);
+      const response = await app.call(method, path, body);
       expect(response.status, response.text).toBe(status);
       expect(schema.parse(response.body)).toEqual(response.body);
       return response.body as { id: string; deadBefore: string };
@@ -158,6 +166,32 @@ describe('the read responses match the schemas', () => {
     await check('POST', `/deliveries/${dead}/replay`, 200, contract.replayedDeliverySchema, {
       expectedAttemptCount: 0,
     });
+  });
+
+  it('and so do the API keys, which only a user can create or revoke', async () => {
+    const userId = await createUser(app.db);
+    await addMember(app.db, DEFAULT_WORKSPACE_ID, userId);
+    const asUser = async (method: string, path: string, body?: unknown) =>
+      app.call(
+        method,
+        path,
+        body,
+        `Bearer ${await signDashboardToken(app.dashboardPrivateKey, {
+          purpose: 'management',
+          userId,
+          workspaceId: DEFAULT_WORKSPACE_ID,
+        })}`,
+      );
+
+    const created = await asUser('POST', '/api-keys', { name: 'written' });
+    expect(created.status, created.text).toBe(201);
+    expect(contract.createdApiKeySchema.parse(created.body)).toEqual(created.body);
+    const { id } = created.body as { id: string };
+    const revoked = await asUser('POST', `/api-keys/${id}/revoke`);
+    expect(revoked.status, revoked.text).toBe(200);
+    expect(contract.apiKeySchema.parse(revoked.body)).toEqual(revoked.body);
+    // The list holds a revoked key made by a user, and one made by the command.
+    await expectMatch('/api-keys', contract.apiKeyListSchema);
   });
 
   it('with the same values as the database enums', () => {

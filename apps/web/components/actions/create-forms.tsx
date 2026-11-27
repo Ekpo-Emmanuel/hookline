@@ -10,7 +10,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import type { Choice } from '@/components/filter-form';
-import { createDestination, createRoute, createSource, setSigningSecret } from '@/lib/actions';
+import {
+  createApiKey,
+  createDestination,
+  createRoute,
+  createSource,
+  setSigningSecret,
+} from '@/lib/actions';
 import { ActionError, ActionStatus } from './messages';
 import { SecretOnce } from './secret-once';
 import { useAction } from './use-action';
@@ -69,6 +75,51 @@ const SecretInput = ({ name, required }: Readonly<{ name: string; required?: boo
     spellCheck={false}
   />
 );
+
+export function CreateApiKey() {
+  const { run, pending, error } = useAction();
+  const [created, setCreated] = useState<{ name: string; key: string }>();
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Form
+        title="New API key"
+        onSubmit={(value, form) => {
+          run(
+            () => createApiKey({ name: value('name') }),
+            (data) => {
+              form.reset();
+              setCreated(data);
+            },
+          );
+        }}
+      >
+        <Labelled label="Name">
+          <Input name="name" required maxLength={200} />
+        </Labelled>
+        {/* Off while a key is on screen, so that it cannot be replaced unseen. */}
+        <Button type="submit" disabled={pending || created !== undefined}>
+          Create key
+        </Button>
+      </Form>
+      <p className="text-xs text-muted-foreground">
+        A key lets a program use the API for this workspace. It does not expire, and it can do
+        everything here except create or revoke keys.
+      </p>
+      <ActionError error={error} />
+      {created && (
+        <SecretOnce
+          title={`API key ${created.name}`}
+          label="API key"
+          value={created.key}
+          onDone={() => {
+            setCreated(undefined);
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 export function CreateSource() {
   const { run, pending, error } = useAction();

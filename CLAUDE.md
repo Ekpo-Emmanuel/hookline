@@ -161,7 +161,7 @@ destinations.
   total). Event detail exposes headers and the raw body; lists do not.
   - **Keyset pagination** on (time, id), newest first, 50 by default, 100 at most, no
     totals. Cursors keep Postgres microseconds. Unknown query parameters are refused.
-  - **Scope:** the admin guard supplies `workspaceId`; every management read and write
+  - **Scope:** the management guard supplies `workspaceId`; every management read and write
     filters on the row's own `workspace_id`.
 - **Indexes are added only for a measured need** (a read over 50 ms on 600,000 rows).
   Ask before copying source or event columns onto `deliveries`. Lists are indexed by
@@ -202,9 +202,9 @@ destinations.
   content type, limited to `INGEST_MAX_BODY_BYTES` (default 5 MiB, 413 above it);
   compressed bodies get 415. Management paths get a JSON parser. Register a parser for
   each new path. The size check runs before the token lookup.
-- **Management credentials** (`admin.guard.ts`): `Authorization: Bearer` with either
-  `ADMIN_API_KEY` (at least 32 characters, constant-time compare; default workspace only;
-  until 5c) or a dashboard token (below).
+- **Management credentials** (`management.guard.ts`): `Authorization: Bearer` with
+  either a workspace's API key or a dashboard token (below). Anything that starts with
+  `hlk_` is checked as a key, everything else as a token.
 - **Logging:** never log ingest URLs (they contain the token) or raw database errors
   (Drizzle's message includes query parameters).
 - **Management API:** `POST`/`GET` on `/sources`, `/destinations`, `/routes`, plus
@@ -298,10 +298,21 @@ AWS deployment.**
   (`DASHBOARD_TOKEN_PUBLIC_KEY`; unset, no token is accepted) and checks membership in
   the database on every request. It does not know the allow list or the session. A token
   is not single-use. `pnpm auth:keys` prints new keys.
-- **API keys (5c):** our own table. `hlk_` and 32 random bytes, stored as SHA-256, shown
-  once, with a display prefix, last use and revocation. A key cannot create or revoke
-  keys. `ADMIN_API_KEY` is removed in 5c. Until then it acts in the default workspace
-  only (`Config.adminWorkspaceId`, which no variable sets; tests change it).
+- **API keys (5c, built):** our own table `api_keys`. A key is `hlk_` and 32 random
+  bytes; only its SHA-256 is stored, plus the first 12 characters for display. It is
+  returned once, by the creation. It acts in one workspace and has a name and a creator
+  (null for the local command; set to null if the user is deleted, and the key keeps
+  working). No expiry and no scopes. Revoking keeps the row, applies from the next
+  request, and repeating it keeps the first time. Every request looks the key up.
+  `last_used_at` is written at most once a minute, so it can be that far behind.
+  - Routes: `POST`/`GET /api-keys` and `POST /api-keys/:id/revoke`.
+  - **A key cannot create or revoke keys:** `SignedInUserGuard` answers 403 before any
+    lookup, whether or not the ID exists. A key can list its workspace's keys.
+  - `pnpm api-key:create --name <name> [--workspace <id>]` makes a key for scripts with
+    direct database access (`DATABASE_URL`). Without `--workspace`, the default one.
+  - `ADMIN_API_KEY` is gone. A line left in `.env` is ignored.
+  - `tenant-isolation.test.ts` attacks every route with a key and with a member's
+    token, and calls every route with each kind of credential, including refused ones.
 - **Limits and fairness (5e):** counters in Redis with an in-process fallback; ingest
   checks length, then IP, then token, then the workspace's limit, then reads the body;
   quotas per workspace; the sweeper takes turns between workspaces, and a workspace has
@@ -416,7 +427,12 @@ AWS deployment.**
 - **The dashboard can act as any member:** whoever holds the private key can sign a token
   for any user. Whoever can read `auth.sessions` can use those sessions: the tokens are
   stored as they are (the cookie also needs `BETTER_AUTH_SECRET` for its signature).
-- **Signing in was tested against a fake GitHub only.**
+- **Automated sign-in tests use a fake GitHub.** One sign-in with real GitHub worked
+  after 5b (default workspace, no stored GitHub tokens, 24 hour session). Sign-out and
+  refusals have not been tried with real GitHub.
+- **API keys never expire** and can do everything in their workspace except create and
+  revoke keys. A leaked one works until someone revokes it. A request already accepted
+  finishes. There is no limit on the number of keys.
 - **No way to invite, remove or move a user.** Removing an ID from `ALLOWED_GITHUB_IDS`
   (and restarting the dashboard) ends its access; its rows stay.
 - **The dashboard reads whole lists** of sources and destinations for names and filter
@@ -467,7 +483,7 @@ AWS deployment.**
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
 | 3     | Recover: 3a replay, reads; 3b breaker (done)                |
 | 4     | Dashboard: 4a login; 4b reads; 4c actions (done)            |
-| 5     | Multi-tenancy: 5a, 5b (**current**), 5c, 5e; 5d later       |
+| 5     | Multi-tenancy: 5a, 5b, 5c (**current**), 5e; 5d later       |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
 
 **Do not build ahead of the current phase.** SSRF blocking (rule 4) must be in place
@@ -478,7 +494,7 @@ in place before anything writes a secret.
 
 Every item must be done before Hookline is reachable from the public internet.
 
-- [ ] **Do not deploy before Phase 5e.** Until then there is one shared admin key, no
+- [ ] **Do not deploy before Phase 5e.** Until then there are no
   rate limits, and no fairness between workspaces.
 - [ ] **Ingest rate limiting.** `POST /i/:token` has none.
 - [ ] **Sign-in rate limiting.** GitHub guards the password. Starting a sign-in is a
@@ -526,6 +542,7 @@ pnpm install
 pnpm db:migrate
 pnpm auth:keys      # prints secrets for .env; run it in your own terminal
 pnpm db:auth-login  # makes the login in AUTH_DATABASE_URL
+pnpm api-key:create --name my-script  # a key for scripts; shown once
 pnpm test            # builds first; needs Postgres and Redis; throwaway databases and keys
 pnpm dev:api         # needs the API variables in .env, see .env.example
 pnpm dev:worker      # also needs REDIS_URL

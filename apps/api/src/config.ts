@@ -1,5 +1,4 @@
 import type { KeyObject } from 'node:crypto';
-import { DEFAULT_WORKSPACE_ID } from '@hookline/db';
 import { DEFAULT_QUEUE_PREFIX } from '@hookline/queue';
 import { parsePublicKey } from '@hookline/shared/dashboard-token';
 import { loadTargetPolicy, type TargetPolicy } from '@hookline/shared/destinations';
@@ -14,12 +13,6 @@ export interface Config {
   databaseUrl: string;
   redisUrl: string;
   queuePrefix: string;
-  adminApiKey: string;
-  /**
-   * The workspace that the admin key acts in: always the default one when loaded from the
-   * environment. No variable sets it. Tests change it to act as another workspace.
-   */
-  adminWorkspaceId: string;
   secretEncryptionKey: Buffer;
   /** Checks the dashboard's tokens. Without it, none is accepted. */
   dashboardTokenPublicKey: KeyObject | undefined;
@@ -36,7 +29,6 @@ const environment = z.object({
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   QUEUE_PREFIX: z.string().min(1).default(DEFAULT_QUEUE_PREFIX),
-  ADMIN_API_KEY: z.string().min(32, 'must be at least 32 characters'),
   SECRET_ENCRYPTION_KEY: z.string().transform((value, context) => {
     try {
       return parseEncryptionKey(value);
@@ -85,8 +77,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     databaseUrl: values.DATABASE_URL,
     redisUrl: values.REDIS_URL,
     queuePrefix: values.QUEUE_PREFIX,
-    adminApiKey: values.ADMIN_API_KEY,
-    adminWorkspaceId: DEFAULT_WORKSPACE_ID,
     secretEncryptionKey: values.SECRET_ENCRYPTION_KEY,
     dashboardTokenPublicKey: values.DASHBOARD_TOKEN_PUBLIC_KEY,
     defaultWorkspaceOwnerGithubId: values.DEFAULT_WORKSPACE_OWNER_GITHUB_ID,

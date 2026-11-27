@@ -56,7 +56,7 @@ async function read(id: string) {
 
 const jobIds = async () => (await inspector.getJobs(['waiting', 'delayed'])).map((job) => job.id);
 
-const replay = (id: string, body?: unknown) => app.admin('POST', `/deliveries/${id}/replay`, body);
+const replay = (id: string, body?: unknown) => app.call('POST', `/deliveries/${id}/replay`, body);
 
 interface Bulk {
   dryRun: boolean;
@@ -67,7 +67,7 @@ interface Bulk {
 }
 
 async function bulk(body: unknown): Promise<Bulk> {
-  const response = await app.admin('POST', '/deliveries/replay', body);
+  const response = await app.call('POST', '/deliveries/replay', body);
   expect(response.status, response.text).toBe(200);
   return response.body as Bulk;
 }
@@ -181,11 +181,11 @@ describe('replaying one delivery', () => {
     expect((await read(theirs)).status).toBe('dead');
   });
 
-  it('requires the admin key', async () => {
+  it('requires a credential', async () => {
     const id = await dead(await pair());
 
     for (const path of [`/deliveries/${id}/replay`, '/deliveries/replay']) {
-      expect((await app.admin('POST', path, {}, null)).status).toBe(401);
+      expect((await app.call('POST', path, {}, null)).status).toBe(401);
     }
     expect((await read(id)).status).toBe('dead');
   });
@@ -394,7 +394,7 @@ describe('bulk replay', () => {
     ['a limit of zero', { filter: { eventType: 'x' }, limit: 0 }],
     ['an inexact cutoff', { filter: { eventType: 'x' }, deadBefore: '2026-01-01T00:00:00Z' }],
   ])('refuses %s', async (_name, body) => {
-    expect((await app.admin('POST', '/deliveries/replay', body)).status).toBe(400);
+    expect((await app.call('POST', '/deliveries/replay', body)).status).toBe(400);
   });
 
   it('accepts the maximum of 1000', async () => {

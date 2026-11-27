@@ -13,7 +13,7 @@ type TestApp = Awaited<ReturnType<typeof startTestApp>>;
 
 async function createSource(app: TestApp, routeCount: number) {
   const source = (
-    await app.admin('POST', '/sources', {
+    await app.call('POST', '/sources', {
       name: 's',
       provider: 'github',
       signingSecret: secret,
@@ -21,9 +21,9 @@ async function createSource(app: TestApp, routeCount: number) {
   ).body as { id: string; ingestUrl: string };
   for (let index = 0; index < routeCount; index++) {
     const destination = (
-      await app.admin('POST', '/destinations', { name: 'd', url: 'https://example.com/hook' })
+      await app.call('POST', '/destinations', { name: 'd', url: 'https://example.com/hook' })
     ).body as { id: string };
-    await app.admin('POST', '/routes', { sourceId: source.id, destinationId: destination.id });
+    await app.call('POST', '/routes', { sourceId: source.id, destinationId: destination.id });
   }
   return { id: source.id, path: new URL(source.ingestUrl).pathname };
 }

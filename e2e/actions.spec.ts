@@ -273,11 +273,49 @@ test('a new destination shows its signing secret once', async ({ page, context }
   await expectNotKept(page, secret);
 });
 
+test('a new API key is shown once, works, cannot make keys, and can be revoked', async ({
+  page,
+}) => {
+  await page.goto('/api-keys');
+  const form = page.getByRole('form', { name: 'New API key' });
+  await form.getByLabel('Name').fill('Browser script');
+  await form.getByRole('button', { name: 'Create key' }).click();
+
+  const shown = page.getByRole('textbox', { name: 'API key' });
+  await expect(shown).toHaveValue(/^hlk_[A-Za-z0-9_-]{43}$/);
+  const key = await shown.inputValue();
+  secrets.push(key);
+  await expect(form.getByRole('button', { name: 'Create key' })).toBeDisabled();
+  await expectAccessible(page, 'the new API key');
+
+  const withKey = (path: string, method = 'GET') =>
+    fetch(`${stack().apiUrl}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${key}` },
+    }).then((response) => response.status);
+  expect(await withKey('/sources')).toBe(200);
+  expect(await withKey('/api-keys', 'POST')).toBe(403);
+
+  await page.getByRole('button', { name: 'I have saved it' }).click();
+  await expectNotKept(page, key);
+  const row = page.getByRole('row').filter({ hasText: 'Browser script' });
+  await expect(row).toContainText(key.slice(0, 12));
+  await expect(row).not.toContainText('Never');
+
+  await row.getByRole('button', { name: /^Revoke/ }).click();
+  await expectAccessible(page, 'the revoke question');
+  await dialog(page).getByRole('button', { name: 'Revoke key' }).click();
+
+  await expect(row).toContainText('Revoked');
+  await expect(row.getByRole('button')).toHaveCount(0);
+  expect(await withKey('/sources')).toBe(401);
+});
+
 // Last, after every value above has passed through the server.
 test('the dashboard’s log holds none of the secrets', () => {
   const log = readFileSync(process.env['E2E_DASHBOARD_LOG'] ?? '', 'utf8');
 
   expect(secrets.length).toBeGreaterThanOrEqual(5);
-  for (const value of [...secrets, ...dashboardSecrets(), stack().adminKey])
+  for (const value of [...secrets, ...dashboardSecrets(), stack().apiKey])
     expect(log).not.toContain(value);
 });

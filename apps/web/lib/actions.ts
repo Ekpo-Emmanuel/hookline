@@ -9,6 +9,8 @@ import * as contract from '@hookline/shared/api';
 import { refresh } from 'next/cache';
 import type { z } from 'zod';
 import {
+  type ApiKeyInput,
+  apiKeyInput,
   attemptCountInput,
   deadBeforeInput,
   type DestinationInput,
@@ -145,6 +147,27 @@ export async function deleteRoute(routeId: string): Promise<ActionResult<null>> 
   const id = idInput.safeParse(routeId);
   if (!id.success) return invalidInput();
   const result = await send('DELETE', `/routes/${id.data}`, undefined);
+  return result.ok ? { ok: true, data: null } : failure(result);
+}
+
+/** The key exists only in this result. */
+export async function createApiKey(
+  input: ApiKeyInput,
+): Promise<ActionResult<{ name: string; key: string }>> {
+  await requireSession();
+  const parsed = apiKeyInput.safeParse(input);
+  if (!parsed.success) return invalidInput();
+  const result = await send('POST', '/api-keys', contract.createdApiKeySchema, parsed.data);
+  if (!result.ok) return failure(result);
+  const { name, key } = result.data;
+  return { ok: true, data: { name, key } };
+}
+
+export async function revokeApiKey(apiKeyId: string): Promise<ActionResult<null>> {
+  await requireSession();
+  const id = idInput.safeParse(apiKeyId);
+  if (!id.success) return invalidInput();
+  const result = await send('POST', `/api-keys/${id.data}/revoke`, contract.apiKeySchema);
   return result.ok ? { ok: true, data: null } : failure(result);
 }
 

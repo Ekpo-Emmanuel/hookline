@@ -141,6 +141,7 @@ for (const theme of ['light', 'dark'] as const) {
       '/destinations',
       '/sources',
       '/routes',
+      '/api-keys',
       '/events?eventType=nothing-has-this-type',
       '/deliveries/not-an-id',
     ];
@@ -155,7 +156,15 @@ for (const theme of ['light', 'dark'] as const) {
 test('the main pages do not scroll sideways on a phone', async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 375, height: 812 });
-  for (const path of ['/', '/events', '/deliveries', '/destinations', '/sources', '/routes']) {
+  for (const path of [
+    '/',
+    '/events',
+    '/deliveries',
+    '/destinations',
+    '/sources',
+    '/routes',
+    '/api-keys',
+  ]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     const overflow = await page.evaluate(

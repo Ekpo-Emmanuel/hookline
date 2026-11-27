@@ -7,14 +7,14 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { bearer } from '../admin.guard.js';
+import { bearer } from '../management.guard.js';
 import { CONFIG, type Config } from '../config.js';
 
 export type OnboardingRequest = Request & { userId?: string };
 
 /**
  * Accepts only the dashboard's onboarding token, which names a user and no workspace.
- * The admin key is not a user, so it is refused here.
+ * An API key is not a user, so it is refused here.
  */
 @Injectable()
 export class OnboardingGuard implements CanActivate {

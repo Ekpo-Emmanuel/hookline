@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { AdminGuard } from '../admin.guard.js';
+import { ManagementGuard } from '../management.guard.js';
 import { parseInput, uuid } from '../validation.js';
 import { WorkspaceId } from '../workspace.js';
 import { RoutesService } from './routes.service.js';
@@ -8,7 +8,7 @@ import { RoutesService } from './routes.service.js';
 const createRoute = z.strictObject({ sourceId: uuid, destinationId: uuid });
 
 @Controller('routes')
-@UseGuards(AdminGuard)
+@UseGuards(ManagementGuard)
 export class RoutesController {
   constructor(private readonly routesService: RoutesService) {}
 

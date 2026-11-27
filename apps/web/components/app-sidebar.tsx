@@ -5,6 +5,7 @@ import {
   IconBolt,
   IconHome,
   IconInbox,
+  IconKey,
   IconSend,
   IconTarget,
 } from '@tabler/icons-react';
@@ -30,6 +31,7 @@ const PAGES = [
   { href: '/destinations', label: 'Destinations', Icon: IconTarget },
   { href: '/sources', label: 'Sources', Icon: IconBolt },
   { href: '/routes', label: 'Routes', Icon: IconArrowsSplit },
+  { href: '/api-keys', label: 'API keys', Icon: IconKey },
 ] as const;
 
 /** A detail page belongs to its list. */

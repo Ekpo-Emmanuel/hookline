@@ -1,6 +1,6 @@
 'use client';
 
-import { deleteRoute, pauseDestination, resumeDestination } from '@/lib/actions';
+import { deleteRoute, pauseDestination, resumeDestination, revokeApiKey } from '@/lib/actions';
 import { ConfirmButton } from './confirm-button';
 
 export function PauseResume({
@@ -54,6 +54,27 @@ export function DeleteRoute({
       }
       confirmLabel="Delete route"
       action={() => deleteRoute(id)}
+    />
+  );
+}
+
+export function RevokeApiKey({
+  id,
+  name,
+  prefix,
+}: Readonly<{ id: string; name: string; prefix: string }>) {
+  return (
+    <ConfirmButton
+      label="Revoke"
+      // Names need not be unique, so the start of the key is said too.
+      accessibleLabel={`Revoke the key ${name} (${prefix})`}
+      title={`Revoke ${name}?`}
+      description={
+        `The key that starts with ${prefix} stops working at its next request. ` +
+        'This cannot be undone.'
+      }
+      confirmLabel="Revoke key"
+      action={() => revokeApiKey(id)}
     />
   );
 }
