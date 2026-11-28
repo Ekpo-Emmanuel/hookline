@@ -11,6 +11,7 @@
   "include": ["src"],
   "references": [
     { "path": "../../packages/db" },
+    { "path": "../../packages/limits" },
     { "path": "../../packages/queue" },
     { "path": "../../packages/shared" },
     { "path": "../worker" }
