@@ -6,10 +6,14 @@ replay and a dead-letter queue. It is a solo portfolio project that demonstrates
 event-driven design, idempotency and fault tolerance. **Correctness matters more than
 feature count.**
 
+**Hookline is not hosted anywhere.** It is meant to be a public GitHub repository that
+people clone and run on their own machine. (The repository stays private until the
+owner makes it public.)
+
 ## Stack and layout
 
-TypeScript, NestJS, Next.js (later), PostgreSQL with Drizzle ORM, Redis with BullMQ,
-Docker Compose locally, AWS later. pnpm workspaces monorepo.
+TypeScript, NestJS, Next.js, PostgreSQL with Drizzle ORM, Redis with BullMQ, Docker
+Compose, run locally. pnpm workspaces monorepo.
 
 | Path              | Purpose                              |
 | ----------------- | ------------------------------------ |
@@ -20,7 +24,7 @@ Docker Compose locally, AWS later. pnpm workspaces monorepo.
 | `packages/limits` | Rate limits in Redis                 |
 | `packages/db`     | Drizzle schema, client, migrations   |
 | `packages/shared` | Types and signature helpers          |
-| `packages/sdk`    | SDK (Phase 6)                        |
+| `packages/sdk`    | SDK (not planned yet)                |
 
 `packages/shared` must not depend on database code, because the web app and SDK will
 use it.
@@ -121,7 +125,7 @@ destinations.
     default, 1000 at most; `FOR UPDATE SKIP LOCKED`, oldest death first; only rows dead
     before `deadBefore` (never later than now), which the client sends back while
     paging; `dryRun` counts.
-- **Event-level replay** is deferred to Phase 6.
+- **Event-level replay** is deferred. It is not part of Phase 6.
 - **Circuit breaker** (`destination_circuits`, one row per destination, created by a
   trigger): `closed`, `open`, `half_open`, plus `paused_at`, which overrides all three.
   - Opens after 5 **counted** failures in a row; a success resets, and a gap over 10
@@ -255,8 +259,7 @@ destinations.
 Approved design. Built in this order, each merged before the next starts: **5a**
 workspace columns, scoping and isolation tests; **5b** Better Auth and the
 dashboard-to-API token; **5c** API keys; **5e** rate limits, quotas, fair sweeping and
-the token lookup before the body. **5d, the audit log, is optional and comes after the
-AWS deployment.**
+the token lookup before the body. **5d, the audit log, is optional and left for later.**
 
 - **Sign-in (5b, built):** Better Auth 1.7.28 with GitHub only, in Next.js. Its
   defaults are not safe enough; in a trial they linked a second GitHub account to a user
@@ -532,11 +535,48 @@ AWS deployment.**
 - **`minimumReleaseAge: 1440`** is set explicitly, which makes pnpm refuse newer
   versions instead of adding an exclusion.
 
+## Phase 6 decisions (local run)
+
+**Hosting is cancelled.** Do not build hosting, any cloud provider or Cloudflare setup,
+infrastructure as code, backups to object storage, or a public demo mode (demo
+sessions, sandbox workspaces, a demo worker or a demo receiver hostname). An earlier
+hosted design was proposed and never built.
+
+The goal: someone who clones the repository sees Hookline work within a few minutes,
+and the README shows why it can be relied on. Three parts, in small PRs:
+
+- **6a, one-command local run:** `docker compose up` starts Postgres, Redis, the API,
+  the worker and the dashboard; local secrets come from a script; seed data; a local
+  sink that can be made to fail; sign-in that works locally; checked from a clean clone.
+- **6b, proof:** a local chaos test against the production images, numbers measured on
+  a stated machine, an architecture diagram, how reliability works, and known limits.
+- **6c, public-ready:** a secret scan of the whole history, a review for anything
+  private, a LICENSE (ask which), and a contributing or security note. The owner makes
+  the repository public, after reading the reports.
+
+Built so far:
+
+- **Images** (`Dockerfile`, targets `api`, `worker`, `web`, `tools`): Debian-based
+  Node 24, production dependencies only, run as `node`, with no package manager. The
+  dashboard uses Next.js's standalone output, only when `NEXT_STANDALONE=1`.
+  `NODE_ENV=production` is set and **stays set**: local running must not weaken
+  production defaults, and no image uses `development`.
+- **`Images` workflow:** builds them for **linux/amd64 only** on every pull request and
+  runs `scripts/smoke-images.mjs` against throwaway Postgres and Redis. It publishes
+  nothing. arm64 is not built or tested: the lockfile has Linux arm64 variants of the
+  native packages, which does not show that they run.
+- **Cookies are host-only:** tests check that no cookie of sign-in or sign-out has a
+  `Domain`, and that sampled API requests set none.
+- **Open:** the images refuse `http://` destinations, private targets and an `http://`
+  API address, all of which a local Compose setup needs. Two narrow allowances, off by
+  default, need an approved design before any code.
+
 ## Known limits
 
+- **Local use only.** Nothing has been run or tested as a public service.
 - **One `.env` locally:** the API's process loads the whole file, so it also holds the
   token's private key, the GitHub client secret and the auth database URL, though it uses
-  none of them. A deployment must give each service only its own variables.
+  none of them. Anyone who deploys must give each service only its own variables.
 - **The dashboard can act as any member:** whoever holds the private key can sign a token
   for any user. Whoever can read `auth.sessions` can use those sessions: the tokens are
   stored as they are (the cookie also needs `BETTER_AUTH_SECRET` for its signature).
@@ -621,16 +661,17 @@ AWS deployment.**
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
 | 3     | Recover: 3a replay, reads; 3b breaker (done)                |
 | 4     | Dashboard: 4a login; 4b reads; 4c actions (done)            |
-| 5     | Multi-tenancy: 5a, 5b, 5c, 5e (**current**); 5d later       |
-| 6     | Routing filters, SDK, AWS, chaos test, README               |
+| 5     | Multi-tenancy: 5a, 5b, 5c, 5e (done); 5d optional, later    |
+| 6     | 6a local run (**current**); 6b proof; 6c public-ready       |
 
 **Do not build ahead of the current phase.** SSRF blocking (rule 4) must be in place
 before the Phase 2 worker sends its first request. Secret encryption (rule 5) must be
 in place before anything writes a secret.
 
-## Before any public deploy
+## Pre-deploy checklist: only if someone deploys this
 
-Every item must be done before Hookline is reachable from the public internet.
+**This is not work to do.** Hookline is not hosted. The list records what would have to
+be done before anyone made it reachable from the public internet.
 
 - [x] **Do not deploy before Phase 5e:** built. The other items here still apply.
 - [x] **Ingest rate limiting:** per workspace, and per address for unknown tokens.
@@ -694,6 +735,8 @@ pnpm typecheck       # builds all but apps/web, which it only type checks
 pnpm lint
 pnpm format:check
 pnpm db:generate     # after a schema change
+# after building the four images as hookline-<target>:<tag>:
+node scripts/smoke-images.mjs <tag>
 ```
 
 ## Conventions
