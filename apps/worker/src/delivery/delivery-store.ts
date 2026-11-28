@@ -8,7 +8,9 @@
  * keeps its count, while the attempt that was still out has been marked abandoned.
  *
  * Every transaction locks the delivery row first, then the destination's circuit row,
- * then attempt rows, so that transactions cannot deadlock.
+ * then attempt rows, so that transactions cannot deadlock. A claim also takes its
+ * workspace's lock, after its delivery row and before the circuit row. Nothing that
+ * holds a circuit row asks for that lock.
  */
 import {
   type attemptOutcome,
@@ -128,9 +130,7 @@ async function leasesInUse(tx: Transaction, destinationId: string): Promise<numb
 /**
  * Unexpired leases of all of a workspace's destinations, counted one destination at a
  * time so that each uses its index: as a plain join, Postgres scanned the whole table
- * when the backlog was large. It is read without a lock, so claims of different destinations
- * made at the same moment can pass the limit together. A lock would put all of a
- * workspace's claims in one line.
+ * when the backlog was large.
  */
 async function workspaceLeasesInUse(tx: Transaction, workspaceId: string): Promise<number> {
   const { rows } = await tx.execute<{ total: number }>(sql`
@@ -178,9 +178,12 @@ export function claimDelivery(
         .for('update');
       if (!row) return { kind: 'skipped' };
       // Probes too: a workspace at its limit holds no more of the workers.
-      if ((await workspaceLeasesInUse(tx, row.workspaceId)) >= workspaceLimit) {
-        return { kind: 'skipped' };
-      }
+      // Looked at without the lock first, so that a full workspace's jobs are dropped
+      // without waiting. Under it, the count is exact.
+      const full = async () => (await workspaceLeasesInUse(tx, row.workspaceId)) >= workspaceLimit;
+      if (await full()) return { kind: 'skipped' };
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${row.workspaceId}, 1))`);
+      if (await full()) return { kind: 'skipped' };
 
       const locked = await lockCircuit(tx, row.destinationId);
       const admitted = admission(locked);

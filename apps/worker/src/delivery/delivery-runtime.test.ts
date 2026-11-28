@@ -272,10 +272,11 @@ describe('one destination with a backlog', () => {
     let most = 0;
     env.receiver.respondWith((response) => {
       most = Math.max(most, ++inProgress);
+      // Longer than several claims, which one workspace makes one at a time.
       setTimeout(() => {
         inProgress--;
         response.writeHead(200).end();
-      }, 100);
+      }, 400);
     });
     const { ids } = await backlog(40);
 

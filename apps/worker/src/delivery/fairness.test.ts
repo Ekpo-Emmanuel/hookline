@@ -156,6 +156,14 @@ describe('claims and offers', () => {
     expect((await claimDelivery(db, waiting, 0, limits)).kind).toBe('claimed');
   });
 
+  it('never pass the limit, however many are made together', async () => {
+    const noisy = await noisyWorkspace(db, 8, 5);
+
+    const claims = await Promise.all(noisy.ids.map((id) => claimDelivery(db, id, 0, limits)));
+
+    expect(claims.filter((claim) => claim.kind === 'claimed')).toHaveLength(WORKSPACE_LIMIT);
+  });
+
   it('free the slot of a lease that expired', async () => {
     const noisy = await noisyWorkspace(db, 3, 8);
     const claimed = await occupy(noisy, WORKSPACE_LIMIT);
@@ -211,14 +219,24 @@ describe('a noisy workspace', () => {
     });
     const send = { encryptionKey: env.encryptionKey };
     // 8 destinations may have 40 attempts in progress between them: twice the worker.
-    const noisy = await noisyWorkspace(env.db, 8, 15, {
+    const noisy = await noisyWorkspace(env.db, 8, 6, {
       ...send,
       url: `http://${env.receiver.target}/noisy`,
     });
-    const config = env.config({ SHUTDOWN_GRACE_MS: '100' });
+    // So long that no noisy slot comes free during the test, however slow the machine.
+    const config = env.config({
+      DELIVERY_TIMEOUT_MS: '120000',
+      DELIVERY_LEASE_MS: '300000',
+      SHUTDOWN_GRACE_MS: '100',
+    });
     const queue = await env.createQueue(config.queuePrefix);
     // As ingest does: every job at once, ahead of the quiet workspace's.
-    for (const deliveryId of noisy.ids) await queue.enqueue({ deliveryId, attemptCount: 0 });
+    // Destinations mixed, as events with several routes arrive. In one destination's
+    // order, its lock alone would make the claims take turns.
+    const mixed = Array.from({ length: 6 }, (_, i) =>
+      noisy.destinations.map((one) => one.ids[i] ?? ''),
+    ).flat();
+    for (const deliveryId of mixed) await queue.enqueue({ deliveryId, attemptCount: 0 });
     const quiet = await destinationWith(env.db, await newWorkspace(env.db), 3, {
       ...send,
       url: `http://${env.receiver.target}/quiet`,
@@ -231,18 +249,14 @@ describe('a noisy workspace', () => {
         (await Promise.all(quiet.ids.map((id) => readDelivery(env.db, id)))).every(
           (row) => row.status === 'delivered',
         );
-      // Well inside the 15 s that a held attempt lasts, so no noisy slot has come free.
-      await until(delivered, 10_000);
+      await until(delivered, 40_000);
 
-      // Claims made at the same moment can pass the limit together, so this is not
-      // exact. It must stay under the worker's 20 places.
       process.stdout.write(`fairness: ${String(held.length)} noisy attempts held at once\n`);
-      expect(held.length).toBeGreaterThanOrEqual(WORKSPACE_LIMIT);
-      expect(held.length).toBeLessThan(config.concurrency);
+      expect(held).toHaveLength(WORKSPACE_LIMIT);
     } finally {
       await runtime.stop();
       await queue.close();
       await env.deleteQueueKeys(config.queuePrefix);
     }
-  }, 60_000);
+  }, 90_000);
 });
