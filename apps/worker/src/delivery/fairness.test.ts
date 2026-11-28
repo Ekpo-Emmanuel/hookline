@@ -198,7 +198,9 @@ describe('claims and offers', () => {
 });
 
 /**
- * The whole runtime: one worker with 20 places, real Postgres and Redis. The noisy
+ * The whole runtime: one worker with 20 places, real Postgres and Redis. This shows that
+ * a noisy workspace cannot occupy them all, not how long others wait behind a long
+ * queue. The noisy
  * workspace's receiver never answers, so what it holds, it holds for the whole test.
  */
 describe('a noisy workspace', () => {
@@ -211,7 +213,7 @@ describe('a noisy workspace', () => {
     await env.close();
   });
 
-  it('cannot starve another, with its jobs queued first', async () => {
+  it('cannot take the places that another needs, with its jobs queued first', async () => {
     const held: string[] = [];
     env.receiver.respondWith((response, request) => {
       if (request.path === '/quiet') response.writeHead(200).end('ok');
