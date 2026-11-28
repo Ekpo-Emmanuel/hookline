@@ -39,6 +39,23 @@ const decryptSourceSecret = (stored: string, rowId: string) =>
     rowId,
   });
 
+// The API needs no cookies, so that none can leak to or from another site.
+describe('cookies', () => {
+  it('are never set by the API', async () => {
+    for (const [path, method] of [
+      ['/sources', 'GET'],
+      ['/i/unknown', 'POST'],
+      ['/dashboard/workspace', 'POST'],
+      ['/nothing-here', 'GET'],
+    ] as const) {
+      for (const headers of [{}, { authorization: `Bearer ${app.apiKey}` }]) {
+        const response = await fetch(`${app.baseUrl}${path}`, { method, headers });
+        expect(response.headers.getSetCookie(), `${method} ${path}`).toEqual([]);
+      }
+    }
+  });
+});
+
 describe('management access', () => {
   it.each([
     ['GET', '/sources'],
