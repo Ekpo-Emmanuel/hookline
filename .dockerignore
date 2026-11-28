@@ -1,0 +1,16 @@
+# Nothing secret and nothing built on this machine may reach an image.
+**/.env
+**/.env.*
+!.env.example
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+**/next-env.d.ts
+**/*.log
+.git
+.github
+.claude
+coverage
+e2e/.results
+e2e/.results-server

@@ -1,0 +1,34 @@
+name: Images
+
+# Builds each service's image for linux/amd64 and starts them against throwaway
+# Postgres and Redis. Nothing is published: people who run Hookline build their own.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # One job builds all four, so that they share the install and the compile.
+      - name: Build the images
+        run: |
+          for service in api worker web tools; do
+            docker buildx build --load --target "$service" --tag "hookline-$service:ci" \
+              --cache-from type=gha --cache-to type=gha,mode=max .
+          done
+
+      - name: Start them against throwaway Postgres and Redis
+        run: node scripts/smoke-images.mjs ci

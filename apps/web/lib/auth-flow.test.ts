@@ -227,6 +227,66 @@ describe('signing in with GitHub', () => {
   });
 });
 
+/**
+ * A dashboard under a domain that holds other sites must not share its cookies with
+ * them: a cookie with a Domain attribute is sent to every one of them. So every cookie
+ * must be host-only, with no Domain at all.
+ */
+describe('cookies under a shared parent domain', () => {
+  const HOST = 'https://hookline.example.com';
+
+  it('are host-only at every step of signing in and out', async () => {
+    const live = createAuth({
+      config: loadAuthConfig({
+        AUTH_DATABASE_URL: 'postgres://unused',
+        BETTER_AUTH_SECRET: 'test-secret-0123456789abcdef-0123456789',
+        BETTER_AUTH_URL: HOST,
+        GITHUB_CLIENT_ID: 'test-client',
+        GITHUB_CLIENT_SECRET: 'test-client-secret',
+        ALLOWED_GITHUB_IDS: ALLOWED.join(','),
+      }),
+      db: authDatabase(pool),
+      secureCookies: true,
+    });
+    const set: string[] = [];
+    const comeBack = async (name: string) => {
+      const started = await live.api.signInSocial({
+        body: { provider: 'github', callbackURL: '/', errorCallbackURL: '/login' },
+        returnHeaders: true,
+      });
+      set.push(...started.headers.getSetCookie());
+      const state = new URL(started.response.url ?? '').searchParams.get('state') ?? '';
+      const response = await live.handler(
+        new Request(`${HOST}/api/auth/callback/github?code=${name}&state=${state}`, {
+          headers: { cookie: cookieHeader(started.headers) },
+        }),
+      );
+      set.push(...response.headers.getSetCookie());
+      return response;
+    };
+
+    // A refused sign-in sets and clears cookies too.
+    await comeBack('unlisted');
+    const accepted = await comeBack('allowed');
+    const session = accepted.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith('__Secure-hookline.session_token='));
+    expect(session).toBeDefined();
+    const out = await live.api.signOut({
+      headers: new Headers({ cookie: session?.split(';')[0] ?? '', origin: HOST }),
+      returnHeaders: true,
+    });
+    set.push(...out.headers.getSetCookie());
+
+    // Guards the check itself: it must have seen the cookies of all three steps.
+    expect(set.length).toBeGreaterThanOrEqual(4);
+    for (const cookie of set) {
+      expect(cookie.split('=')[0]).toMatch(/^__(Secure|Host)-/);
+      expect(cookie).not.toMatch(/;\s*domain\s*=/i);
+    }
+  });
+});
+
 describe('a session', () => {
   it('is a Secure, HttpOnly cookie that lasts 24 hours', async () => {
     const { setCookie } = await signIn('allowed');
