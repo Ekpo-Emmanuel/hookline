@@ -4,18 +4,13 @@
  */
 import { deliveries, destinationCircuits, events, workspaces } from '@hookline/db';
 import { createTestDatabase, type TestDatabase } from '@hookline/db/testing';
-import { eq, inArray, type SQL, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDelivery, readAttempts, readDelivery } from '../testing/fixtures.js';
-import { createWorkerEnvironment, pause, until } from '../testing/worker-env.js';
+import { createWorkerEnvironment, until } from '../testing/worker-env.js';
 import { WORKSPACE_LIMIT } from './breaker-policy.js';
 import { startDeliveryRuntime } from './delivery-runtime.js';
-import {
-  type AttemptResult,
-  claimDelivery,
-  finishSuccess,
-  WORKSPACE_LOCK_WAIT_MS,
-} from './delivery-store.js';
+import { type AttemptResult, claimDelivery, finishSuccess } from './delivery-store.js';
 import { findOffers } from './offers.js';
 
 type Db = TestDatabase['db'];
@@ -163,73 +158,10 @@ describe('claims and offers', () => {
 
   it('never pass the limit, however many are made together', async () => {
     const noisy = await noisyWorkspace(db, 8, 5);
-    const claimed = async (ids: string[]) =>
-      (await Promise.all(ids.map((id) => claimDelivery(db, id, 0, limits)))).filter(
-        (claim) => claim.kind === 'claimed',
-      ).length;
 
-    // Some may give up waiting for their turn, so this can be under the limit.
-    let total = await claimed(noisy.ids);
-    expect(total).toBeLessThanOrEqual(WORKSPACE_LIMIT);
-    // Offered again one at a time, they fill the limit and no more.
-    for (const id of noisy.ids) {
-      if ((await readDelivery(db, id)).attemptCount === 0) total += await claimed([id]);
-    }
-    expect(total).toBe(WORKSPACE_LIMIT);
-  });
+    const claims = await Promise.all(noisy.ids.map((id) => claimDelivery(db, id, 0, limits)));
 
-  /** Holds a lock from another transaction while `work` runs. */
-  async function whileHolding(lock: SQL, work: (release: () => void) => Promise<void>) {
-    let release: () => void = () => undefined;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let held: () => void = () => undefined;
-    const holding = new Promise<void>((resolve) => (held = resolve));
-    const holder = db.transaction(async (tx) => {
-      await tx.execute(lock);
-      held();
-      await released;
-    });
-    await holding;
-    try {
-      await work(release);
-    } finally {
-      release();
-      await holder;
-    }
-  }
-
-  it("give up waiting for their workspace's turn, using no attempt", async () => {
-    const one = await destinationWith(db, await newWorkspace(db), 1);
-    const [id = ''] = one.ids;
-    const { workspaceId } = await readDelivery(db, id);
-
-    await whileHolding(
-      sql`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceId}, 1))`,
-      async () => {
-        const started = Date.now();
-        expect(await claimDelivery(db, id, 0, limits)).toEqual({ kind: 'skipped' });
-        expect(Date.now() - started).toBeGreaterThanOrEqual(WORKSPACE_LOCK_WAIT_MS);
-      },
-    );
-
-    expect((await readDelivery(db, id)).attemptCount).toBe(0);
-    expect(await readAttempts(db, id)).toEqual([]);
-    expect((await claimDelivery(db, id, 0, limits)).kind).toBe('claimed');
-  });
-
-  it("do not limit the wait for the destination's circuit", async () => {
-    const one = await destinationWith(db, await newWorkspace(db), 1);
-    const [id = ''] = one.ids;
-
-    await whileHolding(
-      sql`SELECT 1 FROM destination_circuits
-          WHERE destination_id = ${one.destinationId} FOR NO KEY UPDATE`,
-      async (release) => {
-        const claim = claimDelivery(db, id, 0, limits);
-        setTimeout(release, WORKSPACE_LOCK_WAIT_MS * 3);
-        expect((await claim).kind).toBe('claimed');
-      },
-    );
+    expect(claims.filter((claim) => claim.kind === 'claimed')).toHaveLength(WORKSPACE_LIMIT);
   });
 
   it('free the slot of a lease that expired', async () => {
@@ -322,11 +254,6 @@ describe('a noisy workspace', () => {
       await until(delivered, 40_000);
 
       process.stdout.write(`fairness: ${String(held.length)} noisy attempts held at once\n`);
-      expect(held.length).toBeLessThanOrEqual(WORKSPACE_LIMIT);
-      // Jobs that gave up waiting for their turn are offered again by the sweeper, so
-      // the workspace may fill its places a little later. It never gets more.
-      await until(() => held.length >= WORKSPACE_LIMIT, 20_000);
-      await pause(1000);
       expect(held).toHaveLength(WORKSPACE_LIMIT);
     } finally {
       await runtime.stop();
