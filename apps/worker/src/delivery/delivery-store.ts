@@ -147,6 +147,13 @@ async function workspaceLeasesInUse(tx: Transaction, workspaceId: string): Promi
   return rows[0]?.total ?? 0;
 }
 
+/** How long a claim waits for its workspace's turn. Measured: see CLAUDE.md. */
+export const WORKSPACE_LOCK_WAIT_MS = 250;
+
+/** Postgres's `lock_not_available`, which Drizzle wraps. */
+const isLockTimeout = (error: unknown) =>
+  error instanceof Error && (error.cause as { code?: unknown } | undefined)?.code === '55P03';
+
 /**
  * Takes the lease and records the new attempt in one transaction. It locks the delivery
  * row, so that of two workers the second waits, rechecks the conditions and finds
@@ -169,7 +176,7 @@ export function claimDelivery(
     workspaceLimit?: number;
   },
 ): Promise<Claim> {
-  return db.transaction(
+  const claimed = db.transaction(
     async (tx): Promise<Claim> => {
       const [row] = await tx
         .select()
@@ -182,7 +189,11 @@ export function claimDelivery(
       // without waiting. Under it, the count is exact.
       const full = async () => (await workspaceLeasesInUse(tx, row.workspaceId)) >= workspaceLimit;
       if (await full()) return { kind: 'skipped' };
+      // A job that has waited this long gives up its place in the worker: its delivery
+      // stays due, and is offered again. The limit is for this lock only.
+      await tx.execute(sql.raw(`SET LOCAL lock_timeout = ${String(WORKSPACE_LOCK_WAIT_MS)}`));
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${row.workspaceId}, 1))`);
+      await tx.execute(sql`SET LOCAL lock_timeout TO DEFAULT`);
       if (await full()) return { kind: 'skipped' };
 
       const locked = await lockCircuit(tx, row.destinationId);
@@ -258,6 +269,11 @@ export function claimDelivery(
     // Each statement must see what earlier lock holders committed.
     { isolationLevel: 'read committed' },
   );
+  return claimed.catch((error: unknown): Claim => {
+    // Rolled back as a whole, so nothing was written and no attempt was used.
+    if (isLockTimeout(error)) return { kind: 'skipped' };
+    throw error;
+  });
 }
 
 const lockDelivery = (tx: Transaction, deliveryId: string) =>
