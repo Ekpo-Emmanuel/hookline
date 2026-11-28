@@ -20,7 +20,7 @@ export interface Offer extends Record<string, unknown> {
  * workspace's first offer before any workspace's second, up to `limit`.
  */
 export async function findOffers(
-  db: Database,
+  db: Pick<Database, 'execute'>,
   {
     limit,
     destinationId,
