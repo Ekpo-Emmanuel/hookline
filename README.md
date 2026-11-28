@@ -84,6 +84,9 @@ that have not been tuned against real traffic.
 | Sources, destinations, active keys    | 20, 20 and 10            |
 | Deliveries in progress, per workspace | 10                       |
 
+The two per-address limits only ever refuse an unknown token or a refused key. A real
+one is never held back. They are not flood protection: that belongs in front of the API.
+
 A provider may not send a refused webhook again, so raise `INGEST_RATE_PER_SECOND` and
 `INGEST_BURST` if real traffic reaches them. A full quota answers 409.
 
