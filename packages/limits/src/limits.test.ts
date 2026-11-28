@@ -66,16 +66,6 @@ describe('in Redis', () => {
     expect((await one.check('n', key, rule)).allowed).toBe(true);
   });
 
-  it('looks without spending, and charges what already happened', async () => {
-    const one = await limiter();
-    const key = fresh();
-    for (let i = 0; i < 10; i++)
-      expect((await one.check('n', key, slow, 'peek')).allowed).toBe(true);
-    for (let i = 0; i < 3; i++) await one.check('n', key, slow, 'charge');
-
-    expect((await one.check('n', key, slow, 'peek')).allowed).toBe(false);
-  });
-
   it('counts each name and key apart', async () => {
     const one = await limiter();
     const key = fresh();
@@ -107,13 +97,13 @@ describe('without Redis', () => {
 
   it('does not grow without bound, and drops the least recently used first', () => {
     const buckets = createLocalBuckets(() => 0);
-    for (let i = 0; i < 3; i++) buckets.check('kept', slow, 'take');
-    for (let i = 0; i < MAX_LOCAL_BUCKETS - 1; i++) buckets.check(`a${String(i)}`, slow, 'take');
-    buckets.check('kept', slow, 'take');
-    for (let i = 0; i < 100; i++) buckets.check(`b${String(i)}`, slow, 'take');
+    for (let i = 0; i < 3; i++) buckets.check('kept', slow);
+    for (let i = 0; i < MAX_LOCAL_BUCKETS - 1; i++) buckets.check(`a${String(i)}`, slow);
+    buckets.check('kept', slow);
+    for (let i = 0; i < 100; i++) buckets.check(`b${String(i)}`, slow);
 
     expect(buckets.size).toBe(MAX_LOCAL_BUCKETS);
-    expect(buckets.check('kept', slow, 'peek').allowed).toBe(false);
+    expect(buckets.check('kept', slow).allowed).toBe(false);
   });
 });
 

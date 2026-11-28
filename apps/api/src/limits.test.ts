@@ -6,10 +6,14 @@ import { signDashboardToken } from '@hookline/shared/dashboard-token';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { ApiLimits } from './limit-rules.js';
+import { hashIngestToken, newIngestToken } from './sources/ingest-token.js';
 import { startTestApp } from './test-app.js';
 import { addMember, createUser, createWorkspace } from './testing/seed.js';
 
 type App = Awaited<ReturnType<typeof startTestApp>>;
+
+/** Of the right shape, and no source's. A new one each time, so none is remembered. */
+const unknownPath = () => `/i/${newIngestToken()}`;
 
 const SECRET = 'test-signing-secret';
 const MAX_BODY_BYTES = 2048;
@@ -106,29 +110,64 @@ describe('before the body is read', () => {
   // In this order: each step uses up what the next one needs.
   it('refuses a declared length over the limit, and counts nothing for it', async () => {
     for (let i = 0; i < 5; i++) {
-      expect(await headersOnly(app, '/i/unknown', MAX_BODY_BYTES + 1)).toBe(413);
+      expect(await headersOnly(app, unknownPath(), MAX_BODY_BYTES + 1)).toBe(413);
     }
   });
 
-  it('answers an unknown token', async () => {
-    expect(await headersOnly(app, '/i/unknown', 100)).toBe(404);
+  it('answers unknown tokens, then limits their address', async () => {
+    expect(await headersOnly(app, unknownPath(), 100)).toBe(404);
+    expect(await headersOnly(app, '/i/not-a-token', 100)).toBe(404);
+    expect(await headersOnly(app, unknownPath(), 100)).toBe(429);
+    expect(await headersOnly(app, '/i/not-a-token', 100)).toBe(429);
   });
 
-  it('refuses a workspace over its limit', async () => {
+  it('never holds back a real token from that address, within its workspace limit', async () => {
     expect((await send(app, source.path)).status).toBe(200);
 
     expect(await headersOnly(app, source.path, 100)).toBe(429);
+    // Another workspace, same address: its token still works.
+    expect((await send(app, (await tenant(app)).path)).status).toBe(200);
+  });
+});
+
+describe('what causes a token lookup', () => {
+  let app: App;
+  beforeAll(async () => {
+    app = await start();
+  });
+  afterAll(stopStarted);
+
+  /** Gives a source this token, behind the API's back. A later lookup would find it. */
+  async function plant(token: string) {
+    const { sourceId } = await tenant(app);
+    await app.db.execute(
+      sql`UPDATE sources SET ingest_token_hash = ${hashIngestToken(token)} WHERE id = ${sourceId}`,
+    );
+  }
+
+  it('is not a repeat of an unknown token', async () => {
+    const token = newIngestToken();
+    expect((await send(app, `/i/${token}`)).status).toBe(404);
+    await plant(token);
+
+    expect((await send(app, `/i/${token}`)).status).toBe(404);
   });
 
-  it('refuses an address with too many unknown tokens, even for a real one', async () => {
-    expect(await headersOnly(app, '/i/another', 100)).toBe(404);
-    const other = await tenant(app);
+  it('is the first use of a token', async () => {
+    const token = newIngestToken();
+    await plant(token);
 
-    expect(await headersOnly(app, '/i/third', 100)).toBe(429);
-    expect(await headersOnly(app, other.path, 100)).toBe(429);
-    // The length is still checked first.
-    expect(await headersOnly(app, other.path, MAX_BODY_BYTES + 1)).toBe(413);
+    expect((await send(app, `/i/${token}`)).status).toBe(200);
   });
+
+  it.each(['short', 'a'.repeat(44), `${'a'.repeat(42)}.`])(
+    'is not the shapeless %s',
+    async (token) => {
+      await plant(token);
+
+      expect((await send(app, `/i/${token}`)).status).toBe(404);
+    },
+  );
 });
 
 describe('ingest limits', () => {
@@ -154,13 +193,13 @@ describe('ingest limits', () => {
 
     for (let i = 0; i < 5; i++) expect((await send(app, source.path)).status).toBe(200);
 
-    expect((await send(app, '/i/unknown')).status).toBe(404);
-    expect((await send(app, '/i/unknown')).status).toBe(429);
+    expect((await send(app, unknownPath())).status).toBe(404);
+    expect((await send(app, unknownPath())).status).toBe(429);
   });
 
   it('ignores X-Forwarded-For unless a proxy is trusted', async () => {
     const app = await start({ unknownIngestToken: only(1) });
-    const from = (address: string) => send(app, '/i/unknown', { 'x-forwarded-for': address });
+    const from = (address: string) => send(app, unknownPath(), { 'x-forwarded-for': address });
 
     expect((await from('203.0.113.1')).status).toBe(404);
     expect((await from('203.0.113.2')).status).toBe(429);
@@ -169,7 +208,7 @@ describe('ingest limits', () => {
   it('counts the address that a trusted proxy reports, and no earlier one', async () => {
     const app = await start({ unknownIngestToken: only(1) }, { TRUSTED_PROXY_HOPS: '1' });
     // The last entry is the proxy's. A client can write anything before it.
-    const from = (chain: string) => send(app, '/i/unknown', { 'x-forwarded-for': chain });
+    const from = (chain: string) => send(app, unknownPath(), { 'x-forwarded-for': chain });
 
     expect((await from('203.0.113.1')).status).toBe(404);
     expect((await from('203.0.113.2')).status).toBe(404);
@@ -204,7 +243,7 @@ describe('management limits', () => {
       })}`;
   }
 
-  it('stops checking keys for an address after too many refused ones', async () => {
+  it('limits refused keys by address, and never an accepted one', async () => {
     const app = await start({ failedApiKey: only(2) });
     const mine = await tenant(app);
     const userToken = await member(app, mine.workspaceId);
@@ -215,8 +254,9 @@ describe('management limits', () => {
     expect([(await wrong()).status, (await wrong()).status]).toEqual([401, 401]);
 
     expect((await wrong()).status).toBe(429);
-    expect((await sources(app, `Bearer ${mine.key}`)).status).toBe(429);
-    // A signed-in user is not held back by it.
+    // From the same address, a good key still works.
+    expect((await sources(app, `Bearer ${mine.key}`)).status).toBe(200);
+    // So does a signed-in user.
     expect((await sources(app, await userToken())).status).toBe(200);
   });
 

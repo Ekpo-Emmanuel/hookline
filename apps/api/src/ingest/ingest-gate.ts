@@ -1,8 +1,12 @@
 /**
  * Everything about an ingest request that can be decided before its body is read, in
- * this order: the declared length, the client address's record of unknown tokens, the
- * token, and the workspace's limit. So only a request for a real source, within its
- * workspace's limit, can make the API hold a body.
+ * this order: the declared length, the token, and then either the workspace's limit or,
+ * for a token that no source has, the client address's limit. So only a request for a
+ * real source, within its workspace's limit, can make the API hold a body.
+ *
+ * The address limit never touches a real token: many sources of one provider send from
+ * the same addresses. So it saves no lookups, since only a lookup shows that a token is
+ * unknown. It changes the answer from 404 to 429.
  *
  * It runs ahead of the body parser, outside Nest, so it answers for itself.
  */
@@ -13,6 +17,10 @@ import { eq } from 'drizzle-orm';
 import type { Request, RequestHandler, Response } from 'express';
 import type { Config } from '../config.js';
 import { hashIngestToken } from '../sources/ingest-token.js';
+import { createUnknownTokens } from './unknown-tokens.js';
+
+/** 32 random bytes in base64url, as newIngestToken makes them. */
+const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
 export type IngestSource = typeof sources.$inferSelect;
 
@@ -45,6 +53,18 @@ export function ingestGate({
   config: Config;
 }): RequestHandler {
   const logger = new Logger('IngestGate');
+  const unknown = createUnknownTokens();
+
+  const find = async (token: string): Promise<IngestSource | undefined> => {
+    // Nothing of another shape was ever issued.
+    if (!TOKEN_SHAPE.test(token)) return undefined;
+    const hash = hashIngestToken(token);
+    if (unknown.has(hash)) return undefined;
+    const [source] = await db.select().from(sources).where(eq(sources.ingestTokenHash, hash));
+    // Reached only when the lookup worked: a failed one throws.
+    if (!source) unknown.add(hash);
+    return source;
+  };
 
   const admit = async (request: IngestRequest, response: Response): Promise<boolean> => {
     const token = /^\/([^/]+)\/?$/.exec(request.path)?.[1];
@@ -59,23 +79,15 @@ export function ingestGate({
       return false;
     }
 
-    // Only looked at here. A request is counted once its token turns out to be unknown,
-    // so that the many requests of real sources from one provider's address are not.
-    const address = addressKey(request.ip);
-    const rule = config.limits.unknownIngestToken;
-    const guesses = await limiter.check('ingest-unknown', address, rule, 'peek');
-    if (!guesses.allowed) {
-      refuse(response, 429, guesses.retryAfterSeconds);
-      return false;
-    }
-
-    const [source] = await db
-      .select()
-      .from(sources)
-      .where(eq(sources.ingestTokenHash, hashIngestToken(token)));
+    const source = await find(token);
     if (!source) {
-      await limiter.check('ingest-unknown', address, rule, 'charge');
-      refuse(response, 404);
+      const guesses = await limiter.check(
+        'ingest-unknown',
+        addressKey(request.ip),
+        config.limits.unknownIngestToken,
+      );
+      if (guesses.allowed) refuse(response, 404);
+      else refuse(response, 429, guesses.retryAfterSeconds);
       return false;
     }
 
