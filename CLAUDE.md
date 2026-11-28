@@ -325,8 +325,17 @@ AWS deployment.**
     per address; API requests 600 a minute per workspace.
   - **Keys and users have separate request budgets**, so that a key that floods cannot
     keep the owner from revoking it. `POST /dashboard/workspace` is not limited.
-  - Address limits **look first and count after a failure**, so accepted requests count
-    nothing. Requests made at the same moment can all pass the look.
+  - **Address limits only ever refuse what has already failed** (5f): a request with a
+    token that no source has, or a key that is not accepted, gets 429 instead of 404 or
+    401 once its address is over the limit. A real token or key is never held back,
+    because many customers of one provider share addresses. So **these limits save no
+    database lookups** and are not flood protection: only a lookup shows that a value is
+    unknown.
+  - **Unknown ingest tokens are remembered** (`ingest/unknown-tokens.ts`): hashes only,
+    in each API process, 60 s (use does not extend it), at most 10,000, least recently
+    used first out. A failed lookup is not remembered. A token that is not 43 base64url
+    characters is refused without a lookup. Both help only with repeats and junk: each
+    new well-formed token costs a lookup. Keys are not remembered.
   - An address is `request.ip`; IPv6 counts per /64. `TRUSTED_PROXY_HOPS` (default 0)
     is the only way `X-Forwarded-For` is believed.
   - Sign-in start and GitHub's callback, in the dashboard (`lib/sign-in-limit.ts`): 60 a
@@ -334,8 +343,8 @@ AWS deployment.**
     The dashboard now gets `REDIS_URL`.
   - 429 has `Retry-After`. The dashboard reports it as "nothing was changed".
 - **Ingest order (5e, built):** `ingest/ingest-gate.ts` runs before the body parser:
-  declared `Content-Length` over the limit (413), the address's unknown-token record
-  (429), token lookup (404), the workspace's limit (429), then the body, then the
+  declared `Content-Length` over the limit (413), the token (unknown: 404, or 429 over
+  the address's limit), the workspace's limit (429), then the body, then the
   signature. A refusal answers without reading the body and closes the connection. A
   request without `Content-Length` is cut off by the parser. Tests send headers with no
   body to pin this down. The gate runs outside Nest, so it handles its own errors and
@@ -354,24 +363,70 @@ AWS deployment.**
     destinations queued first, one workspace then held the quiet one up in 6 of 6 test
     runs, and in a load run reached 20 attempts, a whole worker. Lock order: delivery,
     workspace, circuit.
-  - **Cost:** one workspace's claims take turns. On the local machine (Docker Desktop on
-    Windows, about 52 ms per claim) that was 20 to 23 claims a second, **below the
-    ingest limit of 50**. Without the lock the rate varied from 6 to 41. Not measured on
-    Linux.
+  - **A claim waits for that lock as long as it takes.**
   - **What the test proves** (`fairness.test.ts`): with its jobs queued first, a noisy
     workspace whose receiver never answers holds exactly 10 of a worker's 20 places and
-    another workspace's deliveries get through. **It does not bound how long they wait.**
-  - **Delay behind a flood, measured** (one worker, noisy workspace with 200,000 due
-    over 20 destinations and a 500 ms receiver, one run each): the quiet workspace's 5
-    deliveries took 1.4 s with no noisy jobs queued ahead, 59.4 s with 1,000, and were
-    **not delivered within 400 s with 10,000**. An earlier run without the lock took
-    25.6 s and 248 s, with up to 20 noisy attempts at once, so the lock made this delay
-    **worse**. The likely cause, not confirmed, is that jobs wait for the lock while
-    occupying worker places.
+    another workspace's deliveries get through. **It does not bound how long they
+    wait:** see the starvation limit under Known limits.
+  - **How 5f measured** (`apps/worker/src/testing/measure-fairness.ts`, run by hand):
+    one worker, a noisy workspace with 200,000 due over 20 destinations and a 500 ms
+    receiver, jobs put straight into the queue, Docker Desktop on Windows. Medians of 5
+    runs, with the range where given. Throughput is over each run's first 30 s. "Now" is
+    the shipped behavior. Nothing was measured on Linux, on other hardware, with several
+    workers or through HTTP ingest.
+  - **Tried and not shipped: not waiting for the lock**
+    (`pg_try_advisory_xact_lock`; a claim that did not get it was skipped). **Much
+    fairer, but 55 to 70% lower noisy throughput.** All runs of "now" were made first,
+    then all of these.
+
+    | Noisy jobs ahead | Wait | Quiet's 5 delivered, s | Noisy delivered/s | Claims/s | Lock waiters, mean |
+    | --- | --- | --- | --- | --- | --- |
+    | 0 | now | 1.2 (0.9-1.8) | 11.7 | 12.1 | 7.6 |
+    | | none | 1.8 (1.1-2.9) | 5.3 | 5.7 | 0 |
+    | 1,000 | now | 45.6 (33.2-56.4) | 14.2 | 14.5 | 9.6 |
+    | | none | 12.1 (10.0-14.8) | 5.4 | 5.7 | 0 |
+    | 10,000 | now | over 400 in all 5 | 14.0 | 14.3 | 9.6 |
+    | | none | 101.6 (91.2-108.4) | 4.3 | 4.4 | 0 |
+
+  - **Tried and not shipped: waiting at most 250 ms** (`lock_timeout` on that lock; a
+    claim that gave up was skipped). **A modest gain in delay, for 8 to 21% lower
+    throughput, by a mechanism that is not explained:** it barely lowered the lock
+    waiters. The runs alternated with those of "now", except "now" with 10,000, which
+    are the runs above. "Alone" has no quiet workspace: a lone busy workspace lost
+    throughput too. 100 ms was measured beside it.
+
+    | Case | Wait | Quiet's 5 delivered, s | Noisy delivered/s | Claims/s | Lock waiters, mean |
+    | --- | --- | --- | --- | --- | --- |
+    | 0 ahead | now | 1.3 (1.2-1.6) | 13.7 | 14.1 | 3.8 |
+    | | 250 ms | 1.3 (1.2-2.0) | 12.6 | 13.0 | 2.9 |
+    | | 100 ms | 1.4 (0.9-2.4) | 11.1 | 11.5 | 1.4 |
+    | 1,000 ahead | now | 42.8 (33.9-146.3) | 13.5 | 13.8 | 9.6 |
+    | | 250 ms | 30.1 (26.7-34.9) | 12.1 | 12.5 | 8.9 |
+    | | 100 ms | 20.2 (17.8-22.1) | 7.2 | 7.6 | 4.4 |
+    | 10,000 ahead | now | over 400 in all 5 | 14.0 | 14.3 | 9.6 |
+    | | 250 ms | 268.2 (266.4-268.7) | 11.0 | 11.3 | 9.0 |
+    | | 100 ms (4 runs) | 153.3 (147.8-156.0) | 6.1 | 6.4 | 6.6 |
+    | Alone, 0 ahead | now | | 13.5 | 13.8 | 7.5 |
+    | | 250 ms | | 11.8 | 12.1 | 4.3 |
+    | | 100 ms | | 11.0 | 11.3 | 1.5 |
+    | Alone, 1,000 ahead | now | | 13.7 | 14.0 | 9.7 |
+    | | 250 ms | | 12.3 | 12.6 | 8.9 |
+    | | 100 ms (4 runs) | | 9.6 | 9.8 | 4.3 |
+
+    The two missing 100 ms runs stopped during setup, when the script could not queue a
+    job.
+  - **Earlier (5e), one run each, with no lock:** 25.6 s behind 1,000 and 248 s behind
+    10,000, with up to 20 noisy attempts at once.
   - **Sweep query, measured** with 200,000 due, median of 7, old then new: one workspace
     with 20 destinations 7.7 and 9.4 ms; one with 300 destinations (over the quota) 51
     and 48 ms, quiet offered 0 then 5 of 5; 200 workspaces with 10 destinations each **77
     and 254 ms**, quiet offered 0 then 4 of 5. The last is well over the 50 ms rule.
+  - **The sweep runs with JIT off, in its own transaction only** (5f, `sweepOffers`).
+    In one plan, compiling took 102 of 238 ms. With 200 workspaces of 10 destinations
+    and 100 due each, the finished sweep took a median 163 ms against 288 ms with JIT on
+    (10 alternating samples each; timings on this machine vary widely). **Still over
+    50 ms, and accepted:** see Known limits. Splitting the sweep into batches of 50
+    workspaces measured 41 ms for the slowest query, and was not built.
   - **The lease counts read the clock once, as `(SELECT clock_timestamp())`.** A bare
     call cannot search an index. Before 5e each claim read the destination's whole
     backlog (about 5 ms against 0.2 ms at 10,000 rows).
@@ -523,19 +578,29 @@ AWS deployment.**
 - **No real `SIGTERM` on Windows.** The signal test runs on Linux only.
 - **One missing workspace filter would leak rows.** The database refuses rows that
   cross workspaces, but without row-level security it does not restrict reads.
-- **A flood can still starve other workspaces through the queue.** It is first in,
-  first out, and fair offers and the cap do not reorder jobs already in Redis. With
-  10,000 jobs queued ahead, another workspace's deliveries did not get through in 400 s
-  (see Fairness). Ingest limits only bound how fast such a queue grows.
-- **One workspace's claim rate is limited by its lock** (see Fairness). Several workers
-  were not measured with it.
-- **The sweep query is slow with many busy workspaces:** 254 ms for 200.
-- **A provider's shared addresses can be blocked.** If one address sends more than 30
-  unknown ingest tokens a minute, every ingest request from it is refused for a while,
-  real sources too. A provider that sends for many customers uses the same addresses,
-  so one customer's wrong URL, or a stranger's, could make others' webhooks get 429 and
-  be lost. This is the approved order's cost and has not been seen in practice. Review
-  it before a public deploy.
+- **A large backlog of one workspace starves the others.** The job queue is first in,
+  first out, and fair offers and the cap of 10 do not reorder jobs already in Redis.
+  With 10,000 of a busy workspace's jobs queued, another workspace's 5 deliveries **did
+  not get through within 400 s** in any of 5 runs; behind 1,000 they took about 43 to
+  46 s. The cap keeps half of one worker's places free of a single noisy workspace, but
+  that does not help a job that waits behind the queue. Ingest limits only bound how
+  fast such a queue grows. Measured on one local machine (see Fairness).
+- **One workspace's claim rate is limited by its lock:** about 12 to 15 claims a second
+  here, **below its ingest limit of 50**, so under sustained full ingest its backlog
+  would grow. Several workers were not measured.
+- **Future work: a fair queue.** Bound how many jobs each workspace may have queued or
+  running (for example with a marker per job in Redis, checked by ingest and the
+  sweeper), and leave the rest in Postgres for the sweeper and a per-workspace
+  follow-up. Delayed retries would have to go through the same check. It was designed
+  in outline in 5f. **It has not been built or measured**, and two or more busy
+  workspaces could still fill a worker.
+- **The sweep is over the 50 ms rule with many busy workspaces:** about 163 ms with 200
+  workspaces that each have 10 backlogged destinations. It runs every 5 s in each
+  worker and holds one connection while it does. The cost grows with the number of
+  destinations that have work. Not measured above 2,000 destinations, or on Linux.
+- **The API does not protect itself from a flood of made-up tokens or keys.** Each new
+  one costs a database lookup, whatever the limit answers. What such a lookup costs
+  under load has not been measured.
 - **A shared sign-in limit lets a stranger block sign-in** while no proxy is trusted.
 - **Quotas cannot be freed:** sources and destinations cannot be deleted, so a workspace
   at 20 stays there.
@@ -570,12 +635,14 @@ Every item must be done before Hookline is reachable from the public internet.
 - [x] **Do not deploy before Phase 5e:** built. The other items here still apply.
 - [x] **Ingest rate limiting:** per workspace, and per address for unknown tokens.
 - [x] **Sign-in rate limiting:** shared by everyone unless a proxy is trusted.
-- [ ] **Fairness through the queue.** Decide how to keep one workspace's queued jobs from
-  delaying the others (for example a queue per workspace, or not waiting for the lock),
-  and measure the claim rate and the sweep query on the deployment's hardware.
+- [ ] **Fairness through the queue:** a known limit since 5f. Before real
+  outside users, run `measure-fairness.ts` on the deployment's hardware and decide
+  whether the delay and the claim rate are acceptable.
+- [ ] **Flood protection in front of the API.** A proxy, load balancer or firewall must
+  limit request rates before they reach Hookline. The API's own address limits save no
+  database work. It must not block a provider's shared addresses for one bad URL.
 - [ ] **Address-based limits need a real client address.** Set `TRUSTED_PROXY_HOPS` to
-  match the deployment and check that no client can bypass the proxies. Decide whether
-  the unknown-token limit may block a provider's shared address.
+  match the deployment and check that no client can bypass the proxies.
 - [ ] **Tune the limits** against real traffic, and check which providers retry a 429.
 - [ ] **Dashboard deployment.** It is set up for loopback only. A deployment needs HTTPS
   (the session cookie is `Secure`), HSTS, a second GitHub OAuth App for its address, and

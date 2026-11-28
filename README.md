@@ -84,6 +84,9 @@ that have not been tuned against real traffic.
 | Sources, destinations, active keys    | 20, 20 and 10            |
 | Deliveries in progress, per workspace | 10                       |
 
+The two per-address limits only ever refuse an unknown token or a refused key. A real
+one is never held back. They are not flood protection: that belongs in front of the API.
+
 A provider may not send a refused webhook again, so raise `INGEST_RATE_PER_SECOND` and
 `INGEST_BURST` if real traffic reaches them. A full quota answers 409.
 
@@ -91,6 +94,42 @@ Behind a reverse proxy, set `TRUSTED_PROXY_HOPS` to the number of proxies. Witho
 the API counts the proxy's address for every client. Set it only when clients cannot
 reach the service except through those proxies, because it makes `X-Forwarded-For`
 trusted. With it set, the sign-in limit becomes 10 a minute per address.
+
+### Known limit: a large backlog of one workspace starves the others
+
+A workspace has at most 10 deliveries in progress, but the job queue is first in, first
+out. **When one workspace has a large backlog queued, other workspaces' deliveries wait
+behind it, for many minutes if it is large enough.** Measured on one development machine
+(Docker Desktop on Windows), with one worker, a busy workspace whose receiver takes
+500 ms, and 5 runs for each row:
+
+| Jobs of the busy workspace queued ahead | Another workspace's 5 deliveries (median)  |
+| --------------------------------------- | ------------------------------------------ |
+| 0                                       | about 1.3 s                                |
+| 1,000                                   | about 43 to 46 s (two sets of 5 runs)      |
+| 10,000                                  | **not delivered within 400 s**, in all 5   |
+
+In the same runs one workspace delivered about 12 to 14 a second, which is below its
+ingest limit of 50 a second.
+
+#### Tried and not shipped
+
+Two changes to how a worker waits for a workspace's turn were measured against the
+behavior above. Neither is in the code.
+
+| Change                         | Effect on the other workspace's delay                     | Cost to the busy workspace's throughput |
+| ------------------------------ | --------------------------------------------------------- | --------------------------------------- |
+| Do not wait for the lock       | Much fairer: about 12 s behind 1,000, 102 s behind 10,000 | **55 to 70% lower**                     |
+| Wait at most 250 ms for it     | Modest gain: about 30 s behind 1,000, 268 s behind 10,000 | 8 to 21% lower                          |
+
+Why the 250 ms wait helped at all is not explained. `CLAUDE.md` has the full figures.
+
+**Future work:** a fair queue, which bounds how many jobs each workspace can have in the
+queue. It has not been built or measured.
+
+These numbers say nothing about other hardware. To measure yours, run
+`pnpm exec tsc -b` and then
+`node --env-file=.env apps/worker/dist/testing/measure-fairness.js`.
 
 ## Failed deliveries and replay
 

@@ -5,6 +5,7 @@
  * run: duplicate adds of one attempt collapse, and expiry skips rows that are locked.
  */
 import type { Database } from '@hookline/db';
+import { sql } from 'drizzle-orm';
 import type { DeliveryQueue } from '@hookline/queue';
 import { expireOverdue } from './expiry.js';
 import { findOffers, type Offer } from './offers.js';
@@ -22,8 +23,20 @@ export async function enqueueOffers(queue: DeliveryQueue, offers: Offer[]): Prom
   return enqueued;
 }
 
+/**
+ * The sweep's offers, with just-in-time compilation off for this transaction only. With
+ * many busy destinations, the query looks expensive enough for Postgres to compile it,
+ * and compiling then took about as long as running it.
+ */
+export function sweepOffers(db: Database): Promise<Offer[]> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL jit = off`);
+    return findOffers(tx, { limit: BATCH_SIZE });
+  });
+}
+
 export async function sweepOnce(db: Database, queue: DeliveryQueue): Promise<number> {
-  return enqueueOffers(queue, await findOffers(db, { limit: BATCH_SIZE }));
+  return enqueueOffers(queue, await sweepOffers(db));
 }
 
 /** Sweeps at once and then every `intervalMs`, never two sweeps at a time. */

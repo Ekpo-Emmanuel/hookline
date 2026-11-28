@@ -13,12 +13,6 @@ export interface Rule {
   perSecond: number;
 }
 
-/**
- * `take` spends one if there is one. `peek` only looks. `charge` spends one whether or
- * not there is one: for what is counted after it happened, such as a failed check.
- */
-export type Mode = 'take' | 'peek' | 'charge';
-
 export interface Decision {
   allowed: boolean;
   /** Whole seconds until one is available. 0 when allowed. */
@@ -34,7 +28,6 @@ export const MAX_LOCAL_BUCKETS = 10_000;
 const SCRIPT = `
 local capacity = tonumber(ARGV[1])
 local rate = tonumber(ARGV[2])
-local mode = ARGV[3]
 local time = redis.call('TIME')
 local now = time[1] * 1000 + time[2] / 1000
 local stored = redis.call('HMGET', KEYS[1], 'tokens', 'at')
@@ -42,15 +35,11 @@ local tokens = tonumber(stored[1]) or capacity
 local at = tonumber(stored[2]) or now
 tokens = math.min(capacity, tokens + math.max(0, now - at) / 1000 * rate)
 local allowed = tokens >= 1
-if mode == 'charge' then
-  tokens = math.max(0, tokens - 1)
-elseif mode == 'take' and allowed then
+if allowed then
   tokens = tokens - 1
 end
-if mode ~= 'peek' then
-  redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'at', tostring(now))
-  redis.call('PEXPIRE', KEYS[1], math.ceil(capacity / rate * 1000) + 1000)
-end
+redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'at', tostring(now))
+redis.call('PEXPIRE', KEYS[1], math.ceil(capacity / rate * 1000) + 1000)
 if allowed then return { 1, 0 } end
 return { 0, math.ceil((1 - tokens) / rate) }
 `;
@@ -59,22 +48,19 @@ return { 0, math.ceil((1 - tokens) / rate) }
 export function createLocalBuckets(now: () => number = Date.now) {
   const buckets = new Map<string, { tokens: number; at: number }>();
   return {
-    check(key: string, { capacity, perSecond }: Rule, mode: Mode): Decision {
+    check(key: string, { capacity, perSecond }: Rule): Decision {
       const time = now();
       const stored = buckets.get(key);
       let tokens = stored
         ? Math.min(capacity, stored.tokens + (Math.max(0, time - stored.at) / 1000) * perSecond)
         : capacity;
       const allowed = tokens >= 1;
-      if (mode === 'charge') tokens = Math.max(0, tokens - 1);
-      else if (mode === 'take' && allowed) tokens -= 1;
-      if (mode !== 'peek') {
-        // Deleted first, so that the map's order is the order of last use.
-        buckets.delete(key);
-        buckets.set(key, { tokens, at: time });
-        const [oldest] = buckets.keys();
-        if (buckets.size > MAX_LOCAL_BUCKETS && oldest !== undefined) buckets.delete(oldest);
-      }
+      if (allowed) tokens -= 1;
+      // Deleted first, so that the map's order is the order of last use.
+      buckets.delete(key);
+      buckets.set(key, { tokens, at: time });
+      const [oldest] = buckets.keys();
+      if (buckets.size > MAX_LOCAL_BUCKETS && oldest !== undefined) buckets.delete(oldest);
       return {
         allowed,
         retryAfterSeconds: allowed ? 0 : Math.ceil((1 - tokens) / perSecond),
@@ -117,8 +103,8 @@ export function createRateLimiter({
   redis?.on('error', report);
 
   return {
-    /** Never rejects. */
-    async check(name: string, key: string, rule: Rule, mode: Mode = 'take'): Promise<Decision> {
+    /** Spends one if there is one. Never rejects. */
+    async check(name: string, key: string, rule: Rule): Promise<Decision> {
       const id = `${prefix}:limit:${name}:${key}`;
       if (redis?.status === 'ready') {
         try {
@@ -128,14 +114,13 @@ export function createRateLimiter({
             id,
             rule.capacity,
             rule.perSecond,
-            mode,
           )) as [number, number];
           return { allowed: allowed === 1, retryAfterSeconds };
         } catch (error) {
           report(error);
         }
       }
-      return local.check(id, rule, mode);
+      return local.check(id, rule);
     },
 
     /** Resolves false if Redis is not ready in time. Never rejects. */

@@ -62,19 +62,25 @@ export class ManagementGuard implements CanActivate {
     return true;
   }
 
-  /** Stops looking keys up for an address that has had too many refused. */
+  /**
+   * Counts refused keys by address, and answers 429 once there are too many. An accepted
+   * key is never held back, whatever else comes from its address, so every key is looked
+   * up: the limit changes the answer and saves no lookups.
+   */
   private async checkedApiKey(
     key: string,
     address: string,
     response: Response,
   ): Promise<Accepted | undefined> {
-    const rule = this.config.limits.failedApiKey;
-    const { limiter } = this.limits;
-    const failures = await limiter.check('key-failed', address, rule, 'peek');
-    if (!failures.allowed) tooManyRequests(response, failures.retryAfterSeconds);
     const accepted = await this.apiKey(key);
-    if (!accepted) await limiter.check('key-failed', address, rule, 'charge');
-    return accepted;
+    if (accepted) return accepted;
+    const refused = await this.limits.limiter.check(
+      'key-failed',
+      address,
+      this.config.limits.failedApiKey,
+    );
+    if (!refused.allowed) tooManyRequests(response, refused.retryAfterSeconds);
+    return undefined;
   }
 
   private async countRequest({ workspaceId, principal }: Accepted, response: Response) {
