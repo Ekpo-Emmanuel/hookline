@@ -95,6 +95,25 @@ the API counts the proxy's address for every client. Set it only when clients ca
 reach the service except through those proxies, because it makes `X-Forwarded-For`
 trusted. With it set, the sign-in limit becomes 10 a minute per address.
 
+### Known limit: one workspace can delay the others
+
+A workspace has at most 10 deliveries in progress, which keeps half of a worker free.
+But the job queue is first in, first out. When one workspace has many jobs queued,
+another workspace's deliveries wait behind them. Measured on one development machine
+(Docker Desktop on Windows), with one worker, a receiver that takes 500 ms, and 5 runs
+each:
+
+| Jobs of the busy workspace queued ahead | Another workspace's 5 deliveries (median) |
+| --------------------------------------- | ----------------------------------------- |
+| 0                                       | 1.3 s                                     |
+| 1,000                                   | 30 s                                      |
+| 10,000                                  | 268 s                                     |
+
+In the same runs a single workspace delivered about 11 to 13 a second, which is below
+its ingest limit of 50 a second. These numbers say nothing about other hardware. To
+measure yours, run `pnpm exec tsc -b` and then
+`node --env-file=.env apps/worker/dist/testing/measure-fairness.js`.
+
 ## Failed deliveries and replay
 
 A delivery that fails all 12 attempts of its retry budget is marked **dead**. The

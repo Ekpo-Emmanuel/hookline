@@ -363,20 +363,51 @@ AWS deployment.**
     destinations queued first, one workspace then held the quiet one up in 6 of 6 test
     runs, and in a load run reached 20 attempts, a whole worker. Lock order: delivery,
     workspace, circuit.
-  - **Cost:** one workspace's claims take turns. On the local machine (Docker Desktop on
-    Windows, about 52 ms per claim) that was 20 to 23 claims a second, **below the
-    ingest limit of 50**. Without the lock the rate varied from 6 to 41. Not measured on
-    Linux.
+  - **A claim waits at most 250 ms for that lock** (`WORKSPACE_LOCK_WAIT_MS`, 5f), then
+    gives up: nothing is written, no attempt is used, and the delivery stays due for the
+    sweeper or a follow-up. `lock_timeout` is set for this lock only.
   - **What the test proves** (`fairness.test.ts`): with its jobs queued first, a noisy
-    workspace whose receiver never answers holds exactly 10 of a worker's 20 places and
-    another workspace's deliveries get through. **It does not bound how long they wait.**
-  - **Delay behind a flood, measured** (one worker, noisy workspace with 200,000 due
-    over 20 destinations and a 500 ms receiver, one run each): the quiet workspace's 5
-    deliveries took 1.4 s with no noisy jobs queued ahead, 59.4 s with 1,000, and were
-    **not delivered within 400 s with 10,000**. An earlier run without the lock took
-    25.6 s and 248 s, with up to 20 noisy attempts at once, so the lock made this delay
-    **worse**. The likely cause, not confirmed, is that jobs wait for the lock while
-    occupying worker places.
+    workspace whose receiver never answers holds at most 10 of a worker's 20 places,
+    reaches 10, and another workspace's deliveries get through. **It does not bound how
+    long they wait.**
+  - **5f measurements** (`apps/worker/src/testing/measure-fairness.ts`, run by hand: one
+    worker, a noisy workspace with 200,000 due over 20 destinations and a 500 ms
+    receiver, jobs put straight into the queue, Docker Desktop on Windows). Medians of 5
+    runs with the range; rates are over each run's first 30 s. "Unbounded" is 5e's wait.
+    The variants alternated, except unbounded with 10,000, run earlier the same day or
+    the day before.
+
+    | Case | Wait | Quiet's 5 delivered, s | Noisy delivered/s | Claims/s | Lock waiters, mean |
+    | --- | --- | --- | --- | --- | --- |
+    | 0 ahead | unbounded | 1.3 (1.2-1.6) | 13.7 | 14.1 | 3.8 |
+    | | 250 ms | 1.3 (1.2-2.0) | 12.6 | 13.0 | 2.9 |
+    | | 100 ms | 1.4 (0.9-2.4) | 11.1 | 11.5 | 1.4 |
+    | 1,000 ahead | unbounded | 42.8 (33.9-146.3) | 13.5 | 13.8 | 9.6 |
+    | | 250 ms | 30.1 (26.7-34.9) | 12.1 | 12.5 | 8.9 |
+    | | 100 ms | 20.2 (17.8-22.1) | 7.2 | 7.6 | 4.4 |
+    | 10,000 ahead | unbounded | over 400 in all 5 | 14.0 | 14.3 | 9.6 |
+    | | 250 ms | 268.2 (266.4-268.7) | 11.0 | 11.3 | 9.0 |
+    | | 100 ms (4 runs) | 153.3 (147.8-156.0) | 6.1 | 6.4 | 6.6 |
+    | Alone, 0 ahead | unbounded | | 13.5 | 13.8 | 7.5 |
+    | | 250 ms | | 11.8 | 12.1 | 4.3 |
+    | | 100 ms | | 11.0 | 11.3 | 1.5 |
+    | Alone, 1,000 ahead | unbounded | | 13.7 | 14.0 | 9.7 |
+    | | 250 ms | | 12.3 | 12.6 | 8.9 |
+    | | 100 ms (4 runs) | | 9.6 | 9.8 | 4.3 |
+
+    - **250 ms was chosen:** noisy throughput 8 to 13% under unbounded in four cases and
+      21% under with 10,000 ahead, and a shorter delay behind a backlog. Calling that
+      close is a judgment. 100 ms shortened the delay more but lost up to half.
+    - **A lone busy workspace pays too:** the loss does not need a competitor.
+    - **Why 250 ms helps is not explained:** it barely lowered the lock waiters.
+    - **Not waiting at all** was measured and rejected: 12.1 s behind 1,000 and 101.6 s
+      behind 10,000 with no lock waiters, but 4.3 to 5.4 noisy deliveries a second.
+    - Two runs of the 100 ms variant are missing: the script could not queue its jobs
+      during setup, and stopped.
+    - One workspace claimed about 11 to 13 a second here, **well below its ingest limit
+      of 50**.
+  - **Earlier (5e), one run each, without the lock:** 25.6 s behind 1,000 and 248 s
+    behind 10,000, with up to 20 noisy attempts at once.
   - **Sweep query, measured** with 200,000 due, median of 7, old then new: one workspace
     with 20 destinations 7.7 and 9.4 ms; one with 300 destinations (over the quota) 51
     and 48 ms, quiet offered 0 then 5 of 5; 200 workspaces with 10 destinations each **77
@@ -538,12 +569,14 @@ AWS deployment.**
 - **No real `SIGTERM` on Windows.** The signal test runs on Linux only.
 - **One missing workspace filter would leak rows.** The database refuses rows that
   cross workspaces, but without row-level security it does not restrict reads.
-- **A flood can still starve other workspaces through the queue.** It is first in,
-  first out, and fair offers and the cap do not reorder jobs already in Redis. With
-  10,000 jobs queued ahead, another workspace's deliveries did not get through in 400 s
-  (see Fairness). Ingest limits only bound how fast such a queue grows.
-- **One workspace's claim rate is limited by its lock** (see Fairness). Several workers
-  were not measured with it.
+- **A flood from one workspace can starve others for minutes.** The queue is first in,
+  first out; fair offers and the cap do not reorder jobs already in Redis. Measured on
+  the local machine: another workspace's 5 deliveries took about 30 s behind 1,000
+  queued noisy jobs and about 4.5 minutes behind 10,000. The cap does keep half of a
+  worker free. Ingest limits only bound how fast such a queue grows. A bound on queued
+  jobs per workspace was designed and not built.
+- **One workspace's claim rate is limited by its lock:** about 11 to 13 a second here.
+  Several workers were not measured.
 - **The sweep is over the 50 ms rule with many busy workspaces:** about 163 ms with 200
   workspaces that each have 10 backlogged destinations. It runs every 5 s in each
   worker and holds one connection while it does. The cost grows with the number of
@@ -585,9 +618,9 @@ Every item must be done before Hookline is reachable from the public internet.
 - [x] **Do not deploy before Phase 5e:** built. The other items here still apply.
 - [x] **Ingest rate limiting:** per workspace, and per address for unknown tokens.
 - [x] **Sign-in rate limiting:** shared by everyone unless a proxy is trusted.
-- [ ] **Fairness through the queue.** Decide how to keep one workspace's queued jobs from
-  delaying the others (for example a queue per workspace, or not waiting for the lock),
-  and measure the claim rate and the sweep query on the deployment's hardware.
+- [ ] **Fairness through the queue:** accepted as a known limit in 5f. Before real
+  outside users, run `measure-fairness.ts` on the deployment's hardware and decide
+  whether the delay and the claim rate are acceptable.
 - [ ] **Flood protection in front of the API.** A proxy, load balancer or firewall must
   limit request rates before they reach Hookline. The API's own address limits save no
   database work. It must not block a provider's shared addresses for one bad URL.
