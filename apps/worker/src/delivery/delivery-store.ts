@@ -101,6 +101,12 @@ async function abandonUnfinished(tx: Transaction, deliveryId: string): Promise<n
 }
 
 /**
+ * The time now, read once for a statement. A bare clock_timestamp() is volatile, so
+ * Postgres cannot search an index with it: it would read the whole backlog and filter.
+ */
+const clockNow = sql`(SELECT clock_timestamp())`;
+
+/**
  * Unexpired leases of one destination. A lease also moves next_attempt_at into the
  * future, so the index skips the whole backlog of due deliveries.
  */
@@ -112,28 +118,32 @@ async function leasesInUse(tx: Transaction, destinationId: string): Promise<numb
       and(
         eq(deliveries.destinationId, destinationId),
         eq(deliveries.status, 'pending'),
-        gt(deliveries.nextAttemptAt, sql`clock_timestamp()`),
-        gt(deliveries.lockedUntil, sql`clock_timestamp()`),
+        gt(deliveries.nextAttemptAt, clockNow),
+        gt(deliveries.lockedUntil, clockNow),
       ),
     );
   return row?.total ?? 0;
 }
 
 /**
- * Unexpired leases of all of a workspace's destinations, counted through each
- * destination's index. It is read without a lock, so claims of different destinations
+ * Unexpired leases of all of a workspace's destinations, counted one destination at a
+ * time so that each uses its index: as a plain join, Postgres scanned the whole table
+ * when the backlog was large. It is read without a lock, so claims of different destinations
  * made at the same moment can pass the limit together. A lock would put all of a
  * workspace's claims in one line.
  */
 async function workspaceLeasesInUse(tx: Transaction, workspaceId: string): Promise<number> {
   const { rows } = await tx.execute<{ total: number }>(sql`
-    SELECT count(*)::int AS total
+    SELECT coalesce(sum(u.n), 0)::int AS total
     FROM destinations w
-    JOIN deliveries l ON l.destination_id = w.id
-    WHERE w.workspace_id = ${workspaceId}::uuid
-      AND l.status = 'pending'
-      AND l.next_attempt_at > clock_timestamp()
-      AND l.locked_until > clock_timestamp()`);
+    CROSS JOIN LATERAL (
+      SELECT count(*) AS n FROM deliveries l
+      WHERE l.destination_id = w.id
+        AND l.status = 'pending'
+        AND l.next_attempt_at > ${clockNow}
+        AND l.locked_until > ${clockNow}
+    ) u
+    WHERE w.workspace_id = ${workspaceId}::uuid`);
   return rows[0]?.total ?? 0;
 }
 
