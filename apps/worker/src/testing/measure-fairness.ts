@@ -3,7 +3,10 @@
  * prefix. Run it by hand; it is not a test and has no pass mark.
  *
  *   pnpm exec tsc -b
- *   node --env-file=.env apps/worker/dist/testing/measure-fairness.js [runs] [ahead,...]
+ *   node --env-file=.env apps/worker/dist/testing/measure-fairness.js [runs] [ahead,...] [alone]
+ *
+ * With `alone`, there is no quiet workspace: it shows what one busy workspace gets with
+ * no competitor.
  *
  * One worker with its default 20 places. The noisy workspace has 200,000 due
  * deliveries over 20 destinations, whose receiver answers after 500 ms. `ahead` of
@@ -64,7 +67,7 @@ const oldestDue = async (env: Env, destinationIds: string[], limit: number) =>
       ORDER BY next_attempt_at LIMIT ${limit}::int`)
   ).rows.map((row) => row.id);
 
-async function measure(ahead: number) {
+async function measure(ahead: number, alone: boolean) {
   const env = await createWorkerEnvironment();
   let open = 0;
   let mostOpen = 0;
@@ -83,7 +86,7 @@ async function measure(ahead: number) {
   const queue = await env.createQueue(config.queuePrefix);
   try {
     const noisy = await seed(env, NOISY_DESTINATIONS, NOISY_PER_DESTINATION, '/noisy', 1);
-    const other = await seed(env, 1, QUIET, '/quiet', 0);
+    const other = alone ? undefined : await seed(env, 1, QUIET, '/quiet', 0);
     await env.db.execute(sql`VACUUM ANALYZE`);
     const enqueue = async (ids: string[]) => {
       for (const deliveryId of ids) {
@@ -93,15 +96,15 @@ async function measure(ahead: number) {
       }
     };
     await enqueue(await oldestDue(env, noisy.destinationIds, ahead));
-    const quietIds = await oldestDue(env, other.destinationIds, QUIET);
-    await enqueue(quietIds);
+    if (other) await enqueue(await oldestDue(env, other.destinationIds, QUIET));
 
     const waiters: number[] = [];
     const started = Date.now();
     const runtime = startDeliveryRuntime(config);
     let quietMs: number | undefined;
     let counts: { noisy: number; claims: number } | undefined;
-    while (counts === undefined || (quietMs === undefined && Date.now() - started < CUTOFF_MS)) {
+    const waiting = () => other && quietMs === undefined && Date.now() - started < CUTOFF_MS;
+    while (counts === undefined || waiting()) {
       const elapsed = Date.now() - started;
       if (elapsed < WINDOW_MS) {
         const { rows } = await env.db.execute<{ n: number }>(sql`
@@ -116,7 +119,7 @@ async function measure(ahead: number) {
           FROM delivery_attempts a JOIN deliveries d ON d.id = a.delivery_id`);
         counts = rows[0] ?? { noisy: 0, claims: 0 };
       }
-      if (quietMs === undefined) {
+      if (other && quietMs === undefined) {
         const { rows } = await env.db.execute<{ n: number }>(sql`
           SELECT count(*)::int AS n FROM deliveries
           WHERE workspace_id = ${other.workspaceId} AND status = 'delivered'`);
@@ -127,7 +130,8 @@ async function measure(ahead: number) {
     await runtime.stop();
     const seconds = WINDOW_MS / 1000;
     return {
-      quietSeconds: quietMs === undefined ? Infinity : quietMs / 1000,
+      // Not a number without a quiet workspace; infinite if it never got through.
+      quietSeconds: alone ? NaN : quietMs === undefined ? Infinity : quietMs / 1000,
       waitersMean: waiters.reduce((sum, n) => sum + n, 0) / Math.max(1, waiters.length),
       waitersMax: Math.max(0, ...waiters),
       noisyPerSecond: counts.noisy / seconds,
@@ -143,6 +147,7 @@ async function measure(ahead: number) {
 
 const runs = Number(process.argv[2] ?? 5);
 const aheads = (process.argv[3] ?? '0,1000,10000').split(',').map(Number);
+const alone = process.argv[4] === 'alone';
 
 const show = (value: number) =>
   value === Infinity ? `over ${String(CUTOFF_MS / 1000)}` : value.toFixed(1);
@@ -157,7 +162,7 @@ function spread(values: number[]) {
 for (const ahead of aheads) {
   const results: Awaited<ReturnType<typeof measure>>[] = [];
   for (let run = 1; run <= runs; run++) {
-    const result = await measure(ahead);
+    const result = await measure(ahead, alone);
     results.push(result);
     process.stdout.write(`run ahead=${String(ahead)} #${String(run)} ${JSON.stringify(result)}\n`);
   }
@@ -165,7 +170,9 @@ for (const ahead of aheads) {
   process.stdout.write(
     [
       `SUMMARY ahead=${String(ahead)} runs=${String(runs)}`,
-      `  quiet delivered after, s: ${column('quietSeconds')}`,
+      ...(alone
+        ? ['  alone: no quiet workspace']
+        : [`  quiet delivered after, s: ${column('quietSeconds')}`]),
       `  lock waiters, mean: ${column('waitersMean')}; max: ${column('waitersMax')}`,
       `  noisy delivered per s: ${column('noisyPerSecond')}`,
       `  claims per s: ${column('claimsPerSecond')}`,
