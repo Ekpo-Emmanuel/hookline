@@ -245,6 +245,14 @@ describe('what is sent and returned', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  it('says that nothing changed when the API refused for too many requests', async () => {
+    respond(429, { statusCode: 429, message: 'Too many requests' });
+
+    const result = await actions.createRoute({ sourceId: ID, destinationId: ID });
+
+    expect(JSON.stringify(result)).toContain('Nothing was changed');
+  });
+
   it('says when the state has changed, and shows the new state', async () => {
     respond(409, { message: 'This route already exists' });
 

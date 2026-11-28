@@ -3,8 +3,8 @@
  * that is served over HTTP: signing in and out are Server Actions, which call it
  * directly. It needs no session, because it makes one.
  */
-import { getAuth } from '@/lib/auth';
+import { handleSignInCallback } from '@/lib/auth';
 
 export function GET(request: Request): Promise<Response> {
-  return getAuth().handler(request);
+  return handleSignInCallback(request);
 }

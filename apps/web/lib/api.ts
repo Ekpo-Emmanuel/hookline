@@ -19,7 +19,10 @@ async function read<T extends z.ZodType>(
   await requireSession();
   const access = await apiAccess();
   if (!access.ok) {
-    const problem = access.problem === 'unauthorized' ? 'unauthorized' : 'unreachable';
+    const problem =
+      access.problem === 'unauthorized' || access.problem === 'rate-limited'
+        ? access.problem
+        : 'unreachable';
     return { ok: false, problem };
   }
   return apiGet(access.config, path, schema, query);

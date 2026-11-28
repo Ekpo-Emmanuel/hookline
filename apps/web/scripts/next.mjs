@@ -17,6 +17,9 @@ const DASHBOARD_VARIABLES = [
   'ALLOWED_GITHUB_IDS',
   'DASHBOARD_TOKEN_PRIVATE_KEY',
   'HOOKLINE_API_URL',
+  'REDIS_URL',
+  'QUEUE_PREFIX',
+  'TRUSTED_PROXY_HOPS',
 ];
 
 const envFile = new URL('../../../.env', import.meta.url);
