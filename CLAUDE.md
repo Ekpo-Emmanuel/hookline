@@ -17,6 +17,7 @@ Docker Compose locally, AWS later. pnpm workspaces monorepo.
 | `apps/worker`     | NestJS: BullMQ delivery workers      |
 | `apps/web`        | Next.js dashboard                    |
 | `packages/queue`  | The BullMQ delivery queue            |
+| `packages/limits` | Rate limits in Redis                 |
 | `packages/db`     | Drizzle schema, client, migrations   |
 | `packages/shared` | Types and signature helpers          |
 | `packages/sdk`    | SDK (Phase 6)                        |
@@ -153,7 +154,8 @@ destinations.
   from the circuit row, so resume writes one row and `replayed_at` keeps its meaning.
   There is no cap on how often pause and resume can restart the window.
 - **Sweeper:** each destination is offered its free slots (one when a probe is due, none
-  while paused), oldest due first, at most 1000 per sweep.
+  while paused), oldest due first, at most 1000 per sweep. Since 5e a workspace is also
+  offered no more than its free slots, and workspaces take turns (below).
 - **Follow-up:** after an attempt ends, the worker enqueues what that destination has
   room for, so that a backlog does not wait for sweeps.
 - **Read APIs:** `GET /events`, `/events/:id`, `/deliveries`, `/deliveries/:id`,
@@ -201,7 +203,7 @@ destinations.
 - **Body parsing:** NestJS's global parser is off. `/i` gets the raw bytes for any
   content type, limited to `INGEST_MAX_BODY_BYTES` (default 5 MiB, 413 above it);
   compressed bodies get 415. Management paths get a JSON parser. Register a parser for
-  each new path. The size check runs before the token lookup.
+  each new path. `/i` has the ingest gate ahead of its parser (5e).
 - **Management credentials** (`management.guard.ts`): `Authorization: Bearer` with
   either a workspace's API key or a dashboard token (below). Anything that starts with
   `hlk_` is checked as a key, everything else as a token.
@@ -313,10 +315,66 @@ AWS deployment.**
   - `ADMIN_API_KEY` is gone. A line left in `.env` is ignored.
   - `tenant-isolation.test.ts` attacks every route with a key and with a member's
     token, and calls every route with each kind of credential, including refused ones.
-- **Limits and fairness (5e):** counters in Redis with an in-process fallback; ingest
-  checks length, then IP, then token, then the workspace's limit, then reads the body;
-  quotas per workspace; the sweeper takes turns between workspaces, and a workspace has
-  at most 10 attempts in progress.
+- **Rate limits (5e, built):** token buckets (`packages/limits`), counted by one Lua
+  script in Redis with Redis's clock. If Redis is not ready, errors or takes over
+  200 ms, the process counts in memory (at most 10,000 buckets, least recently used
+  dropped), so nothing fails because of Redis and limits are weaker. The numbers are
+  **starting points, not tuned**:
+  - Unknown ingest tokens 30 a minute per address; ingest 50 a second, burst 200, per
+    workspace (`INGEST_RATE_PER_SECOND`, `INGEST_BURST`); refused API keys 30 a minute
+    per address; API requests 600 a minute per workspace.
+  - **Keys and users have separate request budgets**, so that a key that floods cannot
+    keep the owner from revoking it. `POST /dashboard/workspace` is not limited.
+  - Address limits **look first and count after a failure**, so accepted requests count
+    nothing. Requests made at the same moment can all pass the look.
+  - An address is `request.ip`; IPv6 counts per /64. `TRUSTED_PROXY_HOPS` (default 0)
+    is the only way `X-Forwarded-For` is believed.
+  - Sign-in start and GitHub's callback, in the dashboard (`lib/sign-in-limit.ts`): 60 a
+    minute each, shared by everyone, or with a trusted proxy 10 a minute per address.
+    The dashboard now gets `REDIS_URL`.
+  - 429 has `Retry-After`. The dashboard reports it as "nothing was changed".
+- **Ingest order (5e, built):** `ingest/ingest-gate.ts` runs before the body parser:
+  declared `Content-Length` over the limit (413), the address's unknown-token record
+  (429), token lookup (404), the workspace's limit (429), then the body, then the
+  signature. A refusal answers without reading the body and closes the connection. A
+  request without `Content-Length` is cut off by the parser. Tests send headers with no
+  body to pin this down. The gate runs outside Nest, so it handles its own errors and
+  never logs a database message.
+- **Quotas (5e, built):** 20 sources, 20 destinations and 10 unrevoked API keys per
+  workspace (`QUOTAS`), also for `pnpm api-key:create`. A creation locks the workspace
+  row (`FOR NO KEY UPDATE`) before counting. Over quota is 409. Rows from before are
+  left as they are.
+- **Fairness (5e, built):** a workspace has at most 10 attempts in progress over all
+  workers (`WORKSPACE_LIMIT`), probes included. The sweeper and the follow-up offer a
+  workspace no more than its free slots, and order offers so that every workspace's
+  first comes before any workspace's second.
+  - **The count is exact, under a per-workspace advisory lock.** The claim counts without
+    the lock first, so a full workspace's jobs are dropped without waiting, then locks
+    and counts again. This **reverses the approved unlocked count:** with jobs of mixed
+    destinations queued first, one workspace then held the quiet one up in 6 of 6 test
+    runs, and in a load run reached 20 attempts, a whole worker. Lock order: delivery,
+    workspace, circuit.
+  - **Cost:** one workspace's claims take turns. On the local machine (Docker Desktop on
+    Windows, about 52 ms per claim) that was 20 to 23 claims a second, **below the
+    ingest limit of 50**. Without the lock the rate varied from 6 to 41. Not measured on
+    Linux.
+  - **What the test proves** (`fairness.test.ts`): with its jobs queued first, a noisy
+    workspace whose receiver never answers holds exactly 10 of a worker's 20 places and
+    another workspace's deliveries get through. **It does not bound how long they wait.**
+  - **Delay behind a flood, measured** (one worker, noisy workspace with 200,000 due
+    over 20 destinations and a 500 ms receiver, one run each): the quiet workspace's 5
+    deliveries took 1.4 s with no noisy jobs queued ahead, 59.4 s with 1,000, and were
+    **not delivered within 400 s with 10,000**. An earlier run without the lock took
+    25.6 s and 248 s, with up to 20 noisy attempts at once, so the lock made this delay
+    **worse**. The likely cause, not confirmed, is that jobs wait for the lock while
+    occupying worker places.
+  - **Sweep query, measured** with 200,000 due, median of 7, old then new: one workspace
+    with 20 destinations 7.7 and 9.4 ms; one with 300 destinations (over the quota) 51
+    and 48 ms, quiet offered 0 then 5 of 5; 200 workspaces with 10 destinations each **77
+    and 254 ms**, quiet offered 0 then 4 of 5. The last is well over the 50 ms rule.
+  - **The lease counts read the clock once, as `(SELECT clock_timestamp())`.** A bare
+    call cannot search an index. Before 5e each claim read the destination's whole
+    backlog (about 5 ms against 0.2 ms at 10,000 rows).
 - **No row-level security** in Phase 5. The local role is a superuser, which it would
   not restrict.
 
@@ -460,12 +518,27 @@ AWS deployment.**
   because `deliveries` has no source column); a bulk replay preview by event type in
   the large one (54 to 84 ms). The sweeper's query varies around 50 ms (38 to 66 ms).
   No index was added for these.
-- **Sweep cap:** many busy destinations still compete for the 1000 offers of a sweep.
+- **Sweep cap:** with more than 1,000 workspaces that have work, one sweep cannot offer
+  each of them something. Those with the oldest due delivery go first.
 - **No real `SIGTERM` on Windows.** The signal test runs on Linux only.
 - **One missing workspace filter would leak rows.** The database refuses rows that
   cross workspaces, but without row-level security it does not restrict reads.
-- **The sweeper is not fair between workspaces yet** (5e): in a trial, a workspace with
-  200,000 due deliveries took all 1,000 offers of a sweep.
+- **A flood can still starve other workspaces through the queue.** It is first in,
+  first out, and fair offers and the cap do not reorder jobs already in Redis. With
+  10,000 jobs queued ahead, another workspace's deliveries did not get through in 400 s
+  (see Fairness). Ingest limits only bound how fast such a queue grows.
+- **One workspace's claim rate is limited by its lock** (see Fairness). Several workers
+  were not measured with it.
+- **The sweep query is slow with many busy workspaces:** 254 ms for 200.
+- **A provider's shared addresses can be blocked.** If one address sends more than 30
+  unknown ingest tokens a minute, every ingest request from it is refused for a while,
+  real sources too. A provider that sends for many customers uses the same addresses,
+  so one customer's wrong URL, or a stranger's, could make others' webhooks get 429 and
+  be lost. This is the approved order's cost and has not been seen in practice. Review
+  it before a public deploy.
+- **A shared sign-in limit lets a stranger block sign-in** while no proxy is trusted.
+- **Quotas cannot be freed:** sources and destinations cannot be deleted, so a workspace
+  at 20 stays there.
 - **The workspace migration rewrites every event and delivery** in one transaction. Stop
   the API and the worker first.
 - **GitHub replay protection is limited.** GitHub signs the body only: there is no
@@ -483,7 +556,7 @@ AWS deployment.**
 | 2     | Deliver: worker, backoff, sweeper (done)                    |
 | 3     | Recover: 3a replay, reads; 3b breaker (done)                |
 | 4     | Dashboard: 4a login; 4b reads; 4c actions (done)            |
-| 5     | Multi-tenancy: 5a, 5b, 5c (**current**), 5e; 5d later       |
+| 5     | Multi-tenancy: 5a, 5b, 5c, 5e (**current**); 5d later       |
 | 6     | Routing filters, SDK, AWS, chaos test, README               |
 
 **Do not build ahead of the current phase.** SSRF blocking (rule 4) must be in place
@@ -494,12 +567,16 @@ in place before anything writes a secret.
 
 Every item must be done before Hookline is reachable from the public internet.
 
-- [ ] **Do not deploy before Phase 5e.** Until then there are no
-  rate limits, and no fairness between workspaces.
-- [ ] **Ingest rate limiting.** `POST /i/:token` has none.
-- [ ] **Sign-in rate limiting.** GitHub guards the password. Starting a sign-in is a
-  Server Action that writes a row to `auth.verifications` without a limit, and Better
-  Auth's limiter does not cover calls made from the server.
+- [x] **Do not deploy before Phase 5e:** built. The other items here still apply.
+- [x] **Ingest rate limiting:** per workspace, and per address for unknown tokens.
+- [x] **Sign-in rate limiting:** shared by everyone unless a proxy is trusted.
+- [ ] **Fairness through the queue.** Decide how to keep one workspace's queued jobs from
+  delaying the others (for example a queue per workspace, or not waiting for the lock),
+  and measure the claim rate and the sweep query on the deployment's hardware.
+- [ ] **Address-based limits need a real client address.** Set `TRUSTED_PROXY_HOPS` to
+  match the deployment and check that no client can bypass the proxies. Decide whether
+  the unknown-token limit may block a provider's shared address.
+- [ ] **Tune the limits** against real traffic, and check which providers retry a 429.
 - [ ] **Dashboard deployment.** It is set up for loopback only. A deployment needs HTTPS
   (the session cookie is `Secure`), HSTS, a second GitHub OAuth App for its address, and
   separate variables for each service.
@@ -508,13 +585,10 @@ Every item must be done before Hookline is reachable from the public internet.
   about 320 to 350 ms for 200,000 on a paused one. A partial index on pending
   `(destination_id, created_at)` might help. It is not measured and would add to the
   cost of every ingest. Measure it, then add it or accept the cost explicitly.
-- [ ] **Reject by `Content-Length` and look up the token before buffering the body.**
-  Today the body is buffered, up to `INGEST_MAX_BODY_BYTES`, before the token lookup, so
-  a caller without a valid token can make the API hold that much per request. The
-  parser library (`raw-body` 3.0.2) already answers 413 before reading when the declared
-  `Content-Length` exceeds the limit, but no test pins that down. A request without
-  `Content-Length` is only cut off while it is being read. Doing the lookup first
-  changes the current "size check runs before the token lookup" behavior.
+- [x] **Reject by `Content-Length` and look up the token before buffering the body:**
+  done in 5e. A caller with a real ingest URL can still make the API hold a body up to
+  the limit, within the workspace's rate.
+- [ ] **Slow request bodies** have no deadline of their own beyond Node's defaults.
 - [x] **SSRF protection at delivery time:** done in Phase 2 (`safePost`): DNS is
   resolved and every address checked on each attempt, and the connection is pinned to
   what was checked. Not covered: other names or addresses of Hookline's own host, and

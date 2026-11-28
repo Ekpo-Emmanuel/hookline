@@ -68,6 +68,30 @@ workspace, does not expire, and can do everything there except create or revoke 
 
 `ADMIN_API_KEY` is no longer used: delete it from `.env`.
 
+## Limits
+
+A request over a limit gets 429 with `Retry-After`. The numbers are starting points
+that have not been tuned against real traffic.
+
+| What                                  | Limit                    |
+| ------------------------------------- | ------------------------ |
+| Ingest, per workspace                 | 50 a second, burst 200   |
+| Unknown ingest tokens, per IP address | 30 a minute              |
+| Refused API keys, per IP address      | 30 a minute              |
+| API key requests, per workspace       | 600 a minute             |
+| Signed-in user requests, per workspace | 600 a minute            |
+| Sign-in starts, and GitHub returns    | 60 a minute for each     |
+| Sources, destinations, active keys    | 20, 20 and 10            |
+| Deliveries in progress, per workspace | 10                       |
+
+A provider may not send a refused webhook again, so raise `INGEST_RATE_PER_SECOND` and
+`INGEST_BURST` if real traffic reaches them. A full quota answers 409.
+
+Behind a reverse proxy, set `TRUSTED_PROXY_HOPS` to the number of proxies. Without it,
+the API counts the proxy's address for every client. Set it only when clients cannot
+reach the service except through those proxies, because it makes `X-Forwarded-For`
+trusted. With it set, the sign-in limit becomes 10 a minute per address.
+
 ## Failed deliveries and replay
 
 A delivery that fails all 12 attempts of its retry budget is marked **dead**. The
