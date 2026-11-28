@@ -2,6 +2,7 @@ import { apiKeys, type Database, insertApiKey, users } from '@hookline/db';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { DATABASE } from '../database.module.js';
+import { refuseOverQuota } from '../quota.js';
 import { single } from '../row-id.js';
 
 /** Listed explicitly, so that the key's hash cannot leak into a response. */
@@ -21,7 +22,9 @@ export class ApiKeysService {
   constructor(@Inject(DATABASE) private readonly db: Database) {}
 
   async create(workspaceId: string, userId: string, name: string) {
-    const { key, row } = await insertApiKey(this.db, { workspaceId, name, createdBy: userId });
+    const { key, row } = await refuseOverQuota(
+      insertApiKey(this.db, { workspaceId, name, createdBy: userId }),
+    );
     // The only time the key is returned.
     return { ...(await this.get(workspaceId, row.id)), key };
   }

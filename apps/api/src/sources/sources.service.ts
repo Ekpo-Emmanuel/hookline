@@ -1,9 +1,10 @@
-import { type Database, sources } from '@hookline/db';
+import { type Database, insertWithinQuota, QUOTAS, sources } from '@hookline/db';
 import { encryptSecret } from '@hookline/shared/secrets';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, eq } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DATABASE } from '../database.module.js';
+import { refuseOverQuota } from '../quota.js';
 import { newRowId, single } from '../row-id.js';
 import { hashIngestToken, newIngestToken } from './ingest-token.js';
 
@@ -35,18 +36,23 @@ export class SourcesService {
   ) {
     const id = await newRowId(this.db);
     const token = newIngestToken();
-    const rows = await this.db
-      .insert(sources)
-      .values({
-        id,
-        workspaceId,
-        name: input.name,
-        provider: input.provider,
-        ingestTokenHash: hashIngestToken(token),
-        signingSecretEncrypted:
-          input.signingSecret === undefined ? null : this.encrypt(id, input.signingSecret),
-      })
-      .returning();
+    const values = {
+      id,
+      workspaceId,
+      name: input.name,
+      provider: input.provider,
+      ingestTokenHash: hashIngestToken(token),
+      signingSecretEncrypted:
+        input.signingSecret === undefined ? null : this.encrypt(id, input.signingSecret),
+    };
+    const rows = await refuseOverQuota(
+      insertWithinQuota(this.db, workspaceId, {
+        what: 'sources',
+        limit: QUOTAS.sources,
+        count: (tx) => tx.$count(sources, eq(sources.workspaceId, workspaceId)),
+        insert: (tx) => tx.insert(sources).values(values).returning(),
+      }),
+    );
 
     // The only time the URL exists: just the token's hash is stored.
     return { ...view(single(rows)), ingestUrl: `${this.config.publicBaseUrl}/i/${token}` };

@@ -3,6 +3,7 @@
  * Action: each page and each action must call requireSession itself.
  */
 import 'server-only';
+import { createRateLimiter } from '@hookline/limits';
 import { nextCookies } from 'better-auth/next-js';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -11,6 +12,7 @@ import { cache } from 'react';
 import { loadAuthConfig } from './auth-config';
 import { authDatabase, createAuth, type SignedInUser, sessionUser } from './auth-server';
 import { usesSecureCookies } from './secure-cookies';
+import { checkSignInLimit, type SignInStep } from './sign-in-limit';
 
 function connect() {
   const config = loadAuthConfig(process.env);
@@ -27,7 +29,17 @@ function connect() {
     // Last: it hands the cookies that Better Auth sets to Next.js.
     plugins: [nextCookies()],
   });
-  return { config, db, auth };
+  let lastErrorLog = 0;
+  const limiter = createRateLimiter({
+    redisUrl: config.redisUrl,
+    prefix: config.redisPrefix,
+    onError: (error) => {
+      if (Date.now() - lastErrorLog < 10_000) return;
+      lastErrorLog = Date.now();
+      console.warn(`auth: Redis is not available, so limits are per process: ${error.name}`);
+    },
+  });
+  return { config, db, auth, limiter };
 }
 
 // Kept on globalThis, so that reloading under `next dev` does not open more pools.
@@ -44,6 +56,24 @@ export const currentUser = cache(async (): Promise<SignedInUser | undefined> => 
 
 export async function requireSession(): Promise<SignedInUser> {
   return (await currentUser()) ?? redirect('/login');
+}
+
+/** Counts one sign-in step against its limit. */
+export async function signInAllowance(step: SignInStep, forwardedFor: string | null) {
+  const { limiter, config } = connection();
+  return checkSignInLimit(limiter, step, forwardedFor, config.trustedProxyHops);
+}
+
+/** GitHub's return, within its limit. */
+export async function handleSignInCallback(request: Request): Promise<Response> {
+  const room = await signInAllowance('callback', request.headers.get('x-forwarded-for'));
+  if (!room.allowed) {
+    return new Response('Too many sign-in attempts. Wait a minute and try again.', {
+      status: 429,
+      headers: { 'retry-after': String(Math.max(1, room.retryAfterSeconds)) },
+    });
+  }
+  return getAuth().handler(request);
 }
 
 /** Where to send the browser to sign in. Sets the cookie that the callback checks. */

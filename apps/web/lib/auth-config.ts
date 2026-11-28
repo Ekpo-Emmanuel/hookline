@@ -13,6 +13,12 @@ export interface AuthConfig {
   githubClientSecret: string;
   /** The numeric IDs of the GitHub accounts that may sign in. */
   allowedGithubIds: ReadonlySet<string>;
+  /** For the sign-in limits. Without it, each process counts on its own. */
+  redisUrl: string | undefined;
+  /** The start of the Redis keys. */
+  redisPrefix: string;
+  /** How many reverse proxies in front of the dashboard are trusted. 0 trusts none. */
+  trustedProxyHops: number;
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -44,6 +50,15 @@ export function loadAuthConfig(env: Readonly<Record<string, string | undefined>>
     problems.push('ALLOWED_GITHUB_IDS: must list numeric GitHub user IDs, separated by commas');
   }
 
+  const redisUrl = value('REDIS_URL');
+  if (redisUrl !== '' && !/^rediss?:$/.test(URL.parse(redisUrl)?.protocol ?? '')) {
+    problems.push('REDIS_URL: must be a redis or rediss URL');
+  }
+  const hops = value('TRUSTED_PROXY_HOPS');
+  if (!/^([0-9]|10)?$/.test(hops)) {
+    problems.push('TRUSTED_PROXY_HOPS: must be a number from 0 to 10');
+  }
+
   if (problems.length > 0 || !url) {
     throw new Error(`Invalid dashboard configuration:\n  ${problems.join('\n  ')}`);
   }
@@ -54,5 +69,8 @@ export function loadAuthConfig(env: Readonly<Record<string, string | undefined>>
     githubClientId: value('GITHUB_CLIENT_ID'),
     githubClientSecret: value('GITHUB_CLIENT_SECRET'),
     allowedGithubIds: new Set(ids),
+    redisUrl: redisUrl === '' ? undefined : redisUrl,
+    redisPrefix: value('QUEUE_PREFIX') || 'hookline',
+    trustedProxyHops: Number(hops),
   };
 }

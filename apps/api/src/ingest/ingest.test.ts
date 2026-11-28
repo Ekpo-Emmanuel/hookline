@@ -4,6 +4,7 @@ import { deliveries, events } from '@hookline/db';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startTestApp } from '../test-app.js';
+import { createWorkspace } from '../testing/seed.js';
 
 const MAX_BODY_BYTES = 2048;
 const secret = 'test-signing-secret';
@@ -20,29 +21,34 @@ afterAll(async () => {
 
 type Provider = 'github' | 'stripe';
 
-async function create<T>(path: string, body: unknown): Promise<T> {
-  const response = await app.call('POST', path, body);
+async function create<T>(path: string, body: unknown, key = app.apiKey): Promise<T> {
+  const response = await app.call('POST', path, body, `Bearer ${key}`);
   expect(response.status).toBe(201);
   return response.body as T;
 }
 
-/** A source with `routeCount` routes, each to its own destination. */
+/**
+ * A source with `routeCount` routes, each to its own destination. Each gets its own
+ * workspace, so that no quota is reached.
+ */
 async function createSource(provider: Provider, routeCount = 1, signingSecret?: string) {
-  const source = await create<{ id: string; ingestUrl: string }>('/sources', {
-    name: 'source',
-    provider,
-    signingSecret: signingSecret ?? secret,
-  });
+  const key = await app.newApiKey(await createWorkspace(app.db));
+  const source = await create<{ id: string; ingestUrl: string }>(
+    '/sources',
+    { name: 'source', provider, signingSecret: signingSecret ?? secret },
+    key,
+  );
   const destinationIds: string[] = [];
   for (let index = 0; index < routeCount; index++) {
-    const destination = await create<{ id: string }>('/destinations', {
-      name: `destination ${String(index)}`,
-      url: 'https://example.com/hook',
-    });
-    await create('/routes', { sourceId: source.id, destinationId: destination.id });
+    const destination = await create<{ id: string }>(
+      '/destinations',
+      { name: `destination ${String(index)}`, url: 'https://example.com/hook' },
+      key,
+    );
+    await create('/routes', { sourceId: source.id, destinationId: destination.id }, key);
     destinationIds.push(destination.id);
   }
-  return { id: source.id, path: new URL(source.ingestUrl).pathname, destinationIds };
+  return { id: source.id, path: new URL(source.ingestUrl).pathname, destinationIds, key };
 }
 
 const hmac = (...parts: (string | Buffer)[]) => {
@@ -235,11 +241,12 @@ describe('duplicates', () => {
     const body = '{}';
     const headers = githubHeaders(body);
     await post(source.path, body, headers);
-    const destination = await create<{ id: string }>('/destinations', {
-      name: 'late',
-      url: 'https://example.com/late',
-    });
-    await create('/routes', { sourceId: source.id, destinationId: destination.id });
+    const destination = await create<{ id: string }>(
+      '/destinations',
+      { name: 'late', url: 'https://example.com/late' },
+      source.key,
+    );
+    await create('/routes', { sourceId: source.id, destinationId: destination.id }, source.key);
 
     await post(source.path, body, headers);
 

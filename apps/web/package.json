@@ -13,6 +13,7 @@
     "@base-ui/react": "^1.9.0",
     "@better-auth/drizzle-adapter": "1.7.28",
     "@hookline/db": "workspace:*",
+    "@hookline/limits": "workspace:*",
     "@hookline/shared": "workspace:*",
     "@tabler/icons-react": "^3.52.0",
     "better-auth": "1.7.28",

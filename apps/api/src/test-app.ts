@@ -3,6 +3,7 @@ import { DEFAULT_WORKSPACE_ID, insertApiKey } from '@hookline/db';
 import { createTestDatabase } from '@hookline/db/testing';
 import { deleteQueueKeys, newQueuePrefix, testRedisUrl } from '@hookline/queue/testing';
 import { loadConfig } from './config.js';
+import type { ApiLimits } from './limit-rules.js';
 import { createApp } from './create-app.js';
 import { DeliveryQueueService } from './queue.module.js';
 
@@ -31,11 +32,22 @@ function managementClient(baseUrl: string, apiKey: string) {
   };
 }
 
+const unlimited = { capacity: 1_000_000, perSecond: 1_000_000 };
+
+/** Out of the way of other tests, which all come from one address. */
+const NO_LIMITS: ApiLimits = {
+  unknownIngestToken: unlimited,
+  ingest: unlimited,
+  failedApiKey: unlimited,
+  apiKeyRequests: unlimited,
+  userRequests: unlimited,
+};
+
 /** The real application over real HTTP, on a throwaway Postgres database. */
-export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
+export async function startTestApp(env: NodeJS.ProcessEnv = {}, limits: Partial<ApiLimits> = {}) {
   const database = await createTestDatabase();
   const dashboardKeys = generateKeyPairSync('ed25519');
-  const config = loadConfig({
+  const loaded = loadConfig({
     DATABASE_URL: database.url,
     REDIS_URL: testRedisUrl(),
     QUEUE_PREFIX: newQueuePrefix(),
@@ -46,6 +58,7 @@ export async function startTestApp(env: NodeJS.ProcessEnv = {}) {
       .toString('base64'),
     ...env,
   });
+  const config = { ...loaded, limits: { ...NO_LIMITS, ...limits } };
   const app = await createApp(config, false);
   await app.listen(0, '127.0.0.1');
   const baseUrl = await app.getUrl();

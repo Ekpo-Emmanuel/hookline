@@ -1,6 +1,10 @@
+import type { Database } from '@hookline/db';
 import type { INestApplication } from '@nestjs/common';
 import { type ErrorRequestHandler, json, raw } from 'express';
 import type { Config } from './config.js';
+import { DATABASE } from './database.module.js';
+import { ingestGate } from './ingest/ingest-gate.js';
+import { LimiterService } from './limits.js';
 
 const INGEST_PATH = '/i';
 const MANAGEMENT_PATHS = [
@@ -14,8 +18,14 @@ const MANAGEMENT_PATHS = [
 ];
 
 export function configureBodyParsing(app: INestApplication, config: Config): void {
+  // Ahead of the parser: it refuses what it can before a body is read.
   app.use(
     INGEST_PATH,
+    ingestGate({
+      db: app.get<Database>(DATABASE),
+      limiter: app.get(LimiterService).limiter,
+      config,
+    }),
     raw({
       // Every content type: signatures cover the bytes, whatever they claim to be.
       type: () => true,

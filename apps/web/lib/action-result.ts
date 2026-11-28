@@ -8,6 +8,7 @@ const TEXT: Record<WriteProblem, string> = {
   conflict: 'This could not be done because the state has changed',
   'not-found': 'This no longer exists',
   unauthorized: 'The API refused the dashboard. Check that its token keys match the API’s',
+  'rate-limited': 'There have been too many requests. Nothing was changed. Try again shortly',
   'unknown-outcome':
     'There was no usable answer, so this may or may not have happened. ' +
     'Check the current state before you try again',

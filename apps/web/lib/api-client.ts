@@ -16,6 +16,8 @@ export type Problem =
   /** The API refused the dashboard's token. */
   | 'unauthorized'
   | 'not-found'
+  /** The workspace made too many requests. */
+  | 'rate-limited'
   /** The API refused the filters or the cursor. */
   | 'bad-request'
   /** Another status, or a response that does not match its schema. */
@@ -27,6 +29,7 @@ const PROBLEMS: Partial<Record<number, Problem>> = {
   400: 'bad-request',
   401: 'unauthorized',
   404: 'not-found',
+  429: 'rate-limited',
 };
 
 export async function apiGet<T extends z.ZodType>(
@@ -69,6 +72,8 @@ export type WriteProblem =
   | 'conflict'
   | 'not-found'
   | 'unauthorized'
+  /** Too many requests. Nothing was changed. */
+  | 'rate-limited'
   /** No usable answer, so the change may or may not have been made. */
   | 'unknown-outcome';
 
@@ -80,6 +85,7 @@ const WRITE_PROBLEMS: Partial<Record<number, WriteProblem>> = {
   401: 'unauthorized',
   404: 'not-found',
   409: 'conflict',
+  429: 'rate-limited',
 };
 
 const apiError = z.object({ message: z.union([z.string(), z.array(z.string())]) });

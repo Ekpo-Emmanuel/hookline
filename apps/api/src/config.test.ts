@@ -19,6 +19,21 @@ describe('loadConfig', () => {
     });
   });
 
+  it('uses the documented limits and trusts no proxy, unless told otherwise', () => {
+    const plain = loadConfig(valid);
+    expect(plain.trustedProxyHops).toBe(0);
+    expect(plain.limits).toEqual({
+      unknownIngestToken: { capacity: 30, perSecond: 0.5 },
+      ingest: { capacity: 200, perSecond: 50 },
+      failedApiKey: { capacity: 30, perSecond: 0.5 },
+      apiKeyRequests: { capacity: 600, perSecond: 10 },
+      userRequests: { capacity: 600, perSecond: 10 },
+    });
+
+    const set = loadConfig({ ...valid, INGEST_RATE_PER_SECOND: '5', INGEST_BURST: '7' });
+    expect(set.limits.ingest).toEqual({ capacity: 7, perSecond: 5 });
+  });
+
   it.each([
     ['development', true],
     ['production', false],
@@ -41,6 +56,9 @@ describe('loadConfig', () => {
     ['DEFAULT_WORKSPACE_OWNER_GITHUB_ID', 'someone'],
     ['SECRET_ENCRYPTION_KEY', 'not-a-real-key'],
     ['INGEST_MAX_BODY_BYTES', '0'],
+    ['INGEST_RATE_PER_SECOND', '0'],
+    ['INGEST_BURST', '0'],
+    ['TRUSTED_PROXY_HOPS', 'yes'],
     ['INGEST_MAX_BODY_BYTES', '5mb'],
     ['PUBLIC_BASE_URL', 'ftp://example.com'],
   ])('rejects a bad %s', (name, value) => {

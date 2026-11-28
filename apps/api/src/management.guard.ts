@@ -1,3 +1,4 @@
+import { addressKey } from '@hookline/limits';
 import { API_KEY_PREFIX, apiKeys, type Database, hashApiKey, workspaceMembers } from '@hookline/db';
 import { verifyDashboardToken } from '@hookline/shared/dashboard-token';
 import {
@@ -9,8 +10,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { and, eq, isNull, sql } from 'drizzle-orm';
+import type { Response } from 'express';
 import { CONFIG, type Config } from './config.js';
 import { DATABASE } from './database.module.js';
+import { LimiterService, tooManyRequests } from './limits.js';
 import type { ManagementRequest, Principal } from './workspace.js';
 
 const SCHEME = 'Bearer ';
@@ -39,6 +42,7 @@ export class ManagementGuard implements CanActivate {
   constructor(
     @Inject(CONFIG) private readonly config: Config,
     @Inject(DATABASE) private readonly db: Database,
+    private readonly limits: LimiterService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -46,14 +50,42 @@ export class ManagementGuard implements CanActivate {
     const credential = bearer(request);
     if (!credential) throw new UnauthorizedException();
 
+    const response = context.switchToHttp().getResponse<Response>();
     // The prefix only picks which check to make. Neither kind can pass the other's.
     const accepted = credential.startsWith(API_KEY_PREFIX)
-      ? await this.apiKey(credential)
+      ? await this.checkedApiKey(credential, addressKey(request.ip), response)
       : await this.member(credential);
     if (!accepted) throw new UnauthorizedException();
+    await this.countRequest(accepted, response);
     request.workspaceId = accepted.workspaceId;
     request.principal = accepted.principal;
     return true;
+  }
+
+  /** Stops looking keys up for an address that has had too many refused. */
+  private async checkedApiKey(
+    key: string,
+    address: string,
+    response: Response,
+  ): Promise<Accepted | undefined> {
+    const rule = this.config.limits.failedApiKey;
+    const { limiter } = this.limits;
+    const failures = await limiter.check('key-failed', address, rule, 'peek');
+    if (!failures.allowed) tooManyRequests(response, failures.retryAfterSeconds);
+    const accepted = await this.apiKey(key);
+    if (!accepted) await limiter.check('key-failed', address, rule, 'charge');
+    return accepted;
+  }
+
+  private async countRequest({ workspaceId, principal }: Accepted, response: Response) {
+    const { apiKeyRequests, userRequests } = this.config.limits;
+    const byKey = principal.kind === 'api-key';
+    const room = await this.limits.limiter.check(
+      byKey ? 'api-key' : 'api-user',
+      workspaceId,
+      byKey ? apiKeyRequests : userRequests,
+    );
+    if (!room.allowed) tooManyRequests(response, room.retryAfterSeconds);
   }
 
   /** The key's workspace, unless it is unknown or revoked. Asked on every request. */

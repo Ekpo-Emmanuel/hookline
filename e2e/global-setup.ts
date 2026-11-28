@@ -73,6 +73,8 @@ export default async function globalSetup() {
         GITHUB_CLIENT_ID: 'e2e-client-id',
         GITHUB_CLIENT_SECRET: clientSecret,
         ALLOWED_GITHUB_IDS: ALLOWED_IDS,
+        // So that the sign-in counts of one run reach no other run, and not development.
+        QUEUE_PREFIX: `hookline-test-e2e-${randomBytes(6).toString('hex')}`,
       },
     },
   );

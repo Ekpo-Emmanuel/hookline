@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@hookline/db": "workspace:*",
+    "@hookline/limits": "workspace:*",
     "@hookline/queue": "workspace:*",
     "@hookline/shared": "workspace:*",
     "@nestjs/common": "^12.6.0",

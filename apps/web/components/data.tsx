@@ -27,6 +27,7 @@ const PROBLEM_TEXT: Record<Problem, string> = {
   unauthorized: 'The API refused the dashboard. Check that its token keys match the API’s.',
   'not-found': 'The API does not know this.',
   'bad-request': 'The API refused these filters or this page link.',
+  'rate-limited': 'There have been too many requests. Wait a minute and try again.',
   unexpected: 'The API gave an answer that the dashboard cannot read. See the server log.',
 };
 

@@ -8,7 +8,9 @@
  * keeps its count, while the attempt that was still out has been marked abandoned.
  *
  * Every transaction locks the delivery row first, then the destination's circuit row,
- * then attempt rows, so that transactions cannot deadlock.
+ * then attempt rows, so that transactions cannot deadlock. A claim also takes its
+ * workspace's lock, after its delivery row and before the circuit row. Nothing that
+ * holds a circuit row asks for that lock.
  */
 import {
   type attemptOutcome,
@@ -19,7 +21,7 @@ import {
   events,
 } from '@hookline/db';
 import { and, count, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
-import { DESTINATION_LIMIT, evidenceOf } from './breaker-policy.js';
+import { DESTINATION_LIMIT, evidenceOf, WORKSPACE_LIMIT } from './breaker-policy.js';
 import {
   admission,
   fromNow,
@@ -101,6 +103,12 @@ async function abandonUnfinished(tx: Transaction, deliveryId: string): Promise<n
 }
 
 /**
+ * The time now, read once for a statement. A bare clock_timestamp() is volatile, so
+ * Postgres cannot search an index with it: it would read the whole backlog and filter.
+ */
+const clockNow = sql`(SELECT clock_timestamp())`;
+
+/**
  * Unexpired leases of one destination. A lease also moves next_attempt_at into the
  * future, so the index skips the whole backlog of due deliveries.
  */
@@ -112,11 +120,31 @@ async function leasesInUse(tx: Transaction, destinationId: string): Promise<numb
       and(
         eq(deliveries.destinationId, destinationId),
         eq(deliveries.status, 'pending'),
-        gt(deliveries.nextAttemptAt, sql`clock_timestamp()`),
-        gt(deliveries.lockedUntil, sql`clock_timestamp()`),
+        gt(deliveries.nextAttemptAt, clockNow),
+        gt(deliveries.lockedUntil, clockNow),
       ),
     );
   return row?.total ?? 0;
+}
+
+/**
+ * Unexpired leases of all of a workspace's destinations, counted one destination at a
+ * time so that each uses its index: as a plain join, Postgres scanned the whole table
+ * when the backlog was large.
+ */
+async function workspaceLeasesInUse(tx: Transaction, workspaceId: string): Promise<number> {
+  const { rows } = await tx.execute<{ total: number }>(sql`
+    SELECT coalesce(sum(u.n), 0)::int AS total
+    FROM destinations w
+    CROSS JOIN LATERAL (
+      SELECT count(*) AS n FROM deliveries l
+      WHERE l.destination_id = w.id
+        AND l.status = 'pending'
+        AND l.next_attempt_at > ${clockNow}
+        AND l.locked_until > ${clockNow}
+    ) u
+    WHERE w.workspace_id = ${workspaceId}::uuid`);
+  return rows[0]?.total ?? 0;
 }
 
 /**
@@ -133,7 +161,13 @@ export function claimDelivery(
     leaseMs,
     maxAttempts,
     destinationLimit = DESTINATION_LIMIT,
-  }: { leaseMs: number; maxAttempts: number; destinationLimit?: number },
+    workspaceLimit = WORKSPACE_LIMIT,
+  }: {
+    leaseMs: number;
+    maxAttempts: number;
+    destinationLimit?: number;
+    workspaceLimit?: number;
+  },
 ): Promise<Claim> {
   return db.transaction(
     async (tx): Promise<Claim> => {
@@ -143,6 +177,13 @@ export function claimDelivery(
         .where(isDue(deliveryId, expectedCount))
         .for('update');
       if (!row) return { kind: 'skipped' };
+      // Probes too: a workspace at its limit holds no more of the workers.
+      // Looked at without the lock first, so that a full workspace's jobs are dropped
+      // without waiting. Under it, the count is exact.
+      const full = async () => (await workspaceLeasesInUse(tx, row.workspaceId)) >= workspaceLimit;
+      if (await full()) return { kind: 'skipped' };
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${row.workspaceId}, 1))`);
+      if (await full()) return { kind: 'skipped' };
 
       const locked = await lockCircuit(tx, row.destinationId);
       const admitted = admission(locked);
