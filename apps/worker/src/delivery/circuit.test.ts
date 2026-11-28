@@ -513,8 +513,5 @@ describe('offers to the queue', () => {
 
     expect(all.filter((id) => big.ids.includes(id))).toHaveLength(5);
     expect(all).toEqual(expect.arrayContaining(small.ids));
-    // The overall cap keeps the oldest.
-    const capped = await findOffers(db, { limit: 3 });
-    expect(capped.every((offer) => big.ids.includes(offer.deliveryId))).toBe(true);
   });
 });

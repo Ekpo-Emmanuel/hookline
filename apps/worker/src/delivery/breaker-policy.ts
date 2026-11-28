@@ -11,6 +11,8 @@ export const MAX_COOLDOWN_MS = 10 * 60 * 1000;
 export const EXPIRY_MS = 72 * 60 * 60 * 1000;
 /** Deliveries to one destination that may be in progress at once. */
 export const DESTINATION_LIMIT = 5;
+/** Deliveries of one workspace that may be in progress at once, over all workers. */
+export const WORKSPACE_LIMIT = 10;
 
 type Outcome = (typeof attemptOutcome.enumValues)[number];
 

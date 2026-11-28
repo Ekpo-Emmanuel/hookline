@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   type Database,
-  DEFAULT_WORKSPACE_ID,
   deliveries,
   deliveryAttempts,
   destinations,
   events,
   sources,
+  workspaces,
 } from '@hookline/db';
 import { encryptSecret } from '@hookline/shared/secrets';
 import { asc, eq, sql } from 'drizzle-orm';
@@ -19,7 +19,10 @@ function first<T>(rows: T[]): T {
   return row;
 }
 
-/** A pending delivery, due now, as ingest creates it. */
+/**
+ * A pending delivery, due now, as ingest creates it. Each is in its own workspace unless
+ * one is named, so that no test runs into another's workspace limit.
+ */
 export async function createDelivery(
   db: Database,
   {
@@ -28,7 +31,9 @@ export async function createDelivery(
     rawBody = Buffer.from('{"id":"evt_1"}'),
     eventType = 'invoice.paid',
     headers = { 'content-type': 'application/json' },
+    workspaceId,
   }: {
+    workspaceId?: string;
     url?: string;
     encryptionKey?: Buffer;
     rawBody?: Buffer;
@@ -36,11 +41,13 @@ export async function createDelivery(
     headers?: Record<string, string>;
   } = {},
 ) {
+  const owner =
+    workspaceId ?? first(await db.insert(workspaces).values({ name: 'test' }).returning()).id;
   const source = first(
     await db
       .insert(sources)
       .values({
-        workspaceId: DEFAULT_WORKSPACE_ID,
+        workspaceId: owner,
         name: 'source',
         provider: 'stripe',
         ingestTokenHash: randomUUID(),
@@ -51,7 +58,7 @@ export async function createDelivery(
     await db
       .insert(events)
       .values({
-        workspaceId: DEFAULT_WORKSPACE_ID,
+        workspaceId: owner,
         sourceId: source.id,
         providerEventId: randomUUID(),
         eventType,
@@ -63,7 +70,7 @@ export async function createDelivery(
   const destinationId = randomUUID();
   await db.insert(destinations).values({
     id: destinationId,
-    workspaceId: DEFAULT_WORKSPACE_ID,
+    workspaceId: owner,
     name: 'destination',
     url,
     signingSecretEncrypted: encryptionKey
@@ -74,7 +81,7 @@ export async function createDelivery(
         })
       : 'not-used',
   });
-  const delivery = { workspaceId: DEFAULT_WORKSPACE_ID, eventId: event.id, destinationId };
+  const delivery = { workspaceId: owner, eventId: event.id, destinationId };
   return first(await db.insert(deliveries).values(delivery).returning()).id;
 }
 

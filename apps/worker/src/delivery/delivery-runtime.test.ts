@@ -255,9 +255,9 @@ describe('one destination with a backlog', () => {
   /** `count` due deliveries to one destination. */
   async function backlog(count: number) {
     const ids = [await newDelivery()];
-    const { destinationId } = await readDelivery(env.db, ids[0] ?? '');
+    const { destinationId, workspaceId } = await readDelivery(env.db, ids[0] ?? '');
     for (let i = 1; i < count; i++) {
-      const id = await newDelivery();
+      const id = await newDelivery({ workspaceId });
       await env.db.update(deliveries).set({ destinationId }).where(eq(deliveries.id, id));
       ids.push(id);
     }

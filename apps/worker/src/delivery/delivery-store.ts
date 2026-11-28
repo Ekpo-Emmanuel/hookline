@@ -19,7 +19,7 @@ import {
   events,
 } from '@hookline/db';
 import { and, count, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
-import { DESTINATION_LIMIT, evidenceOf } from './breaker-policy.js';
+import { DESTINATION_LIMIT, evidenceOf, WORKSPACE_LIMIT } from './breaker-policy.js';
 import {
   admission,
   fromNow,
@@ -120,6 +120,24 @@ async function leasesInUse(tx: Transaction, destinationId: string): Promise<numb
 }
 
 /**
+ * Unexpired leases of all of a workspace's destinations, counted through each
+ * destination's index. It is read without a lock, so claims of different destinations
+ * made at the same moment can pass the limit together. A lock would put all of a
+ * workspace's claims in one line.
+ */
+async function workspaceLeasesInUse(tx: Transaction, workspaceId: string): Promise<number> {
+  const { rows } = await tx.execute<{ total: number }>(sql`
+    SELECT count(*)::int AS total
+    FROM destinations w
+    JOIN deliveries l ON l.destination_id = w.id
+    WHERE w.workspace_id = ${workspaceId}::uuid
+      AND l.status = 'pending'
+      AND l.next_attempt_at > clock_timestamp()
+      AND l.locked_until > clock_timestamp()`);
+  return rows[0]?.total ?? 0;
+}
+
+/**
  * Takes the lease and records the new attempt in one transaction. It locks the delivery
  * row, so that of two workers the second waits, rechecks the conditions and finds
  * nothing. Then it locks the destination's circuit row, which makes the probe election
@@ -133,7 +151,13 @@ export function claimDelivery(
     leaseMs,
     maxAttempts,
     destinationLimit = DESTINATION_LIMIT,
-  }: { leaseMs: number; maxAttempts: number; destinationLimit?: number },
+    workspaceLimit = WORKSPACE_LIMIT,
+  }: {
+    leaseMs: number;
+    maxAttempts: number;
+    destinationLimit?: number;
+    workspaceLimit?: number;
+  },
 ): Promise<Claim> {
   return db.transaction(
     async (tx): Promise<Claim> => {
@@ -143,6 +167,10 @@ export function claimDelivery(
         .where(isDue(deliveryId, expectedCount))
         .for('update');
       if (!row) return { kind: 'skipped' };
+      // Probes too: a workspace at its limit holds no more of the workers.
+      if ((await workspaceLeasesInUse(tx, row.workspaceId)) >= workspaceLimit) {
+        return { kind: 'skipped' };
+      }
 
       const locked = await lockCircuit(tx, row.destinationId);
       const admitted = admission(locked);
