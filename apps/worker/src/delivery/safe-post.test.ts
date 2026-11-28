@@ -328,7 +328,12 @@ describe('environment proxy', () => {
       const result = await safePost({
         url: 'http://receiver.example.test:' + process.env.PORT + '/guarded',
         headers: {}, body: Buffer.from('{}'), timeoutMs: 2000,
-        policy: { allowHttp: true, allowedPrivateTargets: new Set(), publicBaseUrl: 'https://x.test' },
+        policy: {
+          allowHttp: true,
+          allowedPrivateTargets: new Set(),
+          localHosts: new Set(),
+          publicBaseUrl: 'https://x.test',
+        },
         resolve: async () => [{ address: '127.0.0.1', family: 4 }],
         isBlocked: () => false,
       });

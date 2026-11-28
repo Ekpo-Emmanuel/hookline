@@ -10,6 +10,7 @@ import {
 const strict: TargetPolicy = {
   allowHttp: false,
   allowedPrivateTargets: new Set(),
+  localHosts: new Set<string>(),
   publicBaseUrl: 'https://hooks.hookline.test',
 };
 const development: TargetPolicy = { ...strict, allowHttp: true };
@@ -130,6 +131,7 @@ describe('delivery-loop protection', () => {
         ...strict,
         publicBaseUrl,
         allowedPrivateTargets: parseAllowedPrivateTargets('127.0.0.1:3000,127.0.0.1:4000'),
+        localHosts: new Set<string>(),
       };
 
       expect(destinationUrlProblem('http://127.0.0.1:3000/i/x', policy)).toBe(
@@ -144,6 +146,7 @@ describe('allowed private targets', () => {
   const policy = {
     ...strict,
     allowedPrivateTargets: parseAllowedPrivateTargets(' 127.0.0.1:4000 , [::1]:4001 '),
+    localHosts: new Set<string>(),
   };
 
   it.each(['http://127.0.0.1:4000/hook', 'http://[::1]:4001/', 'http://2130706433:4000/'])(
