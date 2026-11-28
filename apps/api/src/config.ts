@@ -4,6 +4,7 @@ import { parsePublicKey } from '@hookline/shared/dashboard-token';
 import { loadTargetPolicy, type TargetPolicy } from '@hookline/shared/destinations';
 import { parseEncryptionKey } from '@hookline/shared/secrets';
 import { z } from 'zod';
+import { type ApiLimits, DEFAULT_LIMITS } from './limit-rules.js';
 
 export const CONFIG = Symbol('CONFIG');
 
@@ -21,6 +22,9 @@ export interface Config {
   /** Origin that ingest URLs are built from, without a trailing slash. */
   publicBaseUrl: string;
   ingestMaxBodyBytes: number;
+  limits: ApiLimits;
+  /** How many reverse proxies in front of the API are trusted. 0 trusts none. */
+  trustedProxyHops: number;
   targetPolicy: TargetPolicy;
   port: number;
 }
@@ -57,6 +61,9 @@ const environment = z.object({
     .transform((value) => (value === '' ? undefined : value)),
   PUBLIC_BASE_URL: z.url({ protocol: /^https?$/ }),
   INGEST_MAX_BODY_BYTES: z.coerce.number().int().positive().default(DEFAULT_INGEST_MAX_BODY_BYTES),
+  INGEST_RATE_PER_SECOND: z.coerce.number().positive().default(DEFAULT_LIMITS.ingest.perSecond),
+  INGEST_BURST: z.coerce.number().int().min(1).default(DEFAULT_LIMITS.ingest.capacity),
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   NODE_ENV: z.string().optional(),
   DELIVERY_ALLOWED_PRIVATE_TARGETS: z.string().optional(),
@@ -82,6 +89,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     defaultWorkspaceOwnerGithubId: values.DEFAULT_WORKSPACE_OWNER_GITHUB_ID,
     publicBaseUrl: values.PUBLIC_BASE_URL.replace(/\/+$/, ''),
     ingestMaxBodyBytes: values.INGEST_MAX_BODY_BYTES,
+    limits: {
+      ...DEFAULT_LIMITS,
+      ingest: { capacity: values.INGEST_BURST, perSecond: values.INGEST_RATE_PER_SECOND },
+    },
+    trustedProxyHops: values.TRUSTED_PROXY_HOPS,
     targetPolicy: loadTargetPolicy({
       nodeEnv: values.NODE_ENV,
       allowedPrivateTargets: values.DELIVERY_ALLOWED_PRIVATE_TARGETS,

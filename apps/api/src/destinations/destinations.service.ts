@@ -1,11 +1,19 @@
 import { randomBytes } from 'node:crypto';
-import { closedCircuit, type Database, destinationCircuits, destinations } from '@hookline/db';
+import {
+  closedCircuit,
+  type Database,
+  destinationCircuits,
+  destinations,
+  insertWithinQuota,
+  QUOTAS,
+} from '@hookline/db';
 import { checkDestinationUrl } from '@hookline/shared/destinations';
 import { encryptSecret } from '@hookline/shared/secrets';
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DATABASE } from '../database.module.js';
+import { refuseOverQuota } from '../quota.js';
 import { newRowId, single } from '../row-id.js';
 
 /** Listed explicitly, so that no secret can leak into a response. */
@@ -36,7 +44,7 @@ export class DestinationsService {
 
     const id = await newRowId(this.db);
     const signingSecret = `hlsec_${randomBytes(32).toString('base64url')}`;
-    await this.db.insert(destinations).values({
+    const values = {
       id,
       workspaceId,
       name: input.name,
@@ -47,7 +55,15 @@ export class DestinationsService {
         column: 'signing_secret_encrypted',
         rowId: id,
       }),
-    });
+    };
+    await refuseOverQuota(
+      insertWithinQuota(this.db, workspaceId, {
+        what: 'destinations',
+        limit: QUOTAS.destinations,
+        count: (tx) => tx.$count(destinations, eq(destinations.workspaceId, workspaceId)),
+        insert: (tx) => tx.insert(destinations).values(values),
+      }),
+    );
 
     // The only time the secret is returned.
     return { ...(await this.get(workspaceId, id)), signingSecret };

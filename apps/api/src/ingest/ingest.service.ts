@@ -1,19 +1,18 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { type Database, deliveries, events, routes, sources } from '@hookline/db';
+import { type Database, deliveries, events, routes } from '@hookline/db';
 import { decryptSecret } from '@hookline/shared/secrets';
 import {
   BadRequestException,
   Inject,
   Injectable,
   Logger,
-  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { CONFIG, type Config } from '../config.js';
 import { DATABASE } from '../database.module.js';
 import { DeliveryQueueService } from '../queue.module.js';
-import { hashIngestToken } from '../sources/ingest-token.js';
+import type { IngestSource } from './ingest-gate.js';
 import { type ProviderEvent, providers } from './provider-event.js';
 
 const UNSTORED_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie']);
@@ -28,13 +27,7 @@ export class IngestService {
     private readonly deliveryQueue: DeliveryQueueService,
   ) {}
 
-  async receive(token: string, rawBody: Buffer, headers: IncomingHttpHeaders) {
-    const [source] = await this.db
-      .select()
-      .from(sources)
-      .where(eq(sources.ingestTokenHash, hashIngestToken(token)));
-    if (!source) throw new NotFoundException();
-
+  async receive(source: IngestSource, rawBody: Buffer, headers: IncomingHttpHeaders) {
     if (source.signingSecretEncrypted === null) {
       this.reject(source.id, 'no_signing_secret');
     }
