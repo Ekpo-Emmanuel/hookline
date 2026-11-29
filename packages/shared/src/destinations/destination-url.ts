@@ -6,7 +6,7 @@
  * `isBlockedAddress` before it connects.
  */
 import { BlockList, isIP } from 'node:net';
-import { parseLocalHosts } from '../local-only.js';
+import { localOnlyWarning, parseLocalHosts } from '../local-only.js';
 
 /**
  * Never covered by the delivery allowance: Hookline's own services, so that nobody can
@@ -146,6 +146,15 @@ export function isLocalNetworkAddress(
       return subnet.check(address, type);
     })
   );
+}
+
+/** What to log at startup, or undefined while the delivery allowance is off. */
+export function localDeliveryWarning({ localHosts }: TargetPolicy): string | undefined {
+  if (localHosts.size === 0) return undefined;
+  return localOnlyWarning('LOCAL_ONLY_DELIVERY_HOSTS', [
+    `Deliveries may go, over http too, to: ${[...localHosts].join(', ')}`,
+    'Only to addresses on a network that this machine is directly attached to.',
+  ]);
 }
 
 /** Parses `127.0.0.1:4000,[::1]:4000`. Loopback addresses with explicit ports only. */

@@ -35,6 +35,7 @@ const environment = z.object({
   PUBLIC_BASE_URL: z.url({ protocol: /^https?$/ }),
   NODE_ENV: z.string().optional(),
   DELIVERY_ALLOWED_PRIVATE_TARGETS: z.string().optional(),
+  LOCAL_ONLY_DELIVERY_HOSTS: z.string().optional(),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(200).default(20),
   DELIVERY_TIMEOUT_MS: milliseconds(15_000),
   DELIVERY_LEASE_MS: milliseconds(60_000),
@@ -68,6 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     targetPolicy: loadTargetPolicy({
       nodeEnv: values.NODE_ENV,
       allowedPrivateTargets: values.DELIVERY_ALLOWED_PRIVATE_TARGETS,
+      localDeliveryHosts: values.LOCAL_ONLY_DELIVERY_HOSTS,
       publicBaseUrl: values.PUBLIC_BASE_URL,
     }),
     concurrency: values.WORKER_CONCURRENCY,

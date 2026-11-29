@@ -67,6 +67,7 @@ const environment = z.object({
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   NODE_ENV: z.string().optional(),
   DELIVERY_ALLOWED_PRIVATE_TARGETS: z.string().optional(),
+  LOCAL_ONLY_DELIVERY_HOSTS: z.string().optional(),
 });
 
 /** Fails at startup on bad configuration. Messages never include the values. */
@@ -97,6 +98,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     targetPolicy: loadTargetPolicy({
       nodeEnv: values.NODE_ENV,
       allowedPrivateTargets: values.DELIVERY_ALLOWED_PRIVATE_TARGETS,
+      localDeliveryHosts: values.LOCAL_ONLY_DELIVERY_HOSTS,
       publicBaseUrl: values.PUBLIC_BASE_URL,
     }),
     port: values.PORT,
