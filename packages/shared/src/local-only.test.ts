@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isLoopbackUrl, localOnlyWarning, parseLocalHosts } from './local-only.js';
+import { isLoopbackUrl, localOnlyWarning, parseDevLogin, parseLocalHosts } from './local-only.js';
 
 const parse = (value: string | undefined, publicUrl = 'http://localhost:3000') =>
   parseLocalHosts({
@@ -82,6 +82,36 @@ describe('parseLocalHosts', () => {
 
   it('does not repeat the value in an error', () => {
     expect(() => parse('secret-host.example.com:1')).not.toThrow(/secret-host/);
+  });
+});
+
+describe('parseDevLogin', () => {
+  const dev = (value: string | undefined, publicUrl = 'http://127.0.0.1:3001') =>
+    parseDevLogin({ value, publicVariable: 'THE_PUBLIC_URL', publicUrl });
+
+  it.each([undefined, ''])('is off for %j, whatever the public address', (value) => {
+    expect(dev(value, 'https://dashboard.example.com')).toBe(false);
+  });
+
+  it('is on only for the word enabled', () => {
+    expect(dev('enabled')).toBe(true);
+  });
+
+  it.each(['true', '1', 'yes', 'on', 'Enabled', 'ENABLED', ' enabled', 'enabled ', 'disabled'])(
+    'stops startup for %j rather than guessing',
+    (value) => {
+      expect(() => dev(value)).toThrow('set it to "enabled"');
+    },
+  );
+
+  it.each([
+    'https://dashboard.example.com',
+    'http://192.168.1.4:3001',
+    'http://0.0.0.0:3001',
+    'http://localhost.example.com',
+    '',
+  ])('stops startup while the public address is %j', (publicUrl) => {
+    expect(() => dev('enabled', publicUrl)).toThrow('THE_PUBLIC_URL must be on');
   });
 });
 
