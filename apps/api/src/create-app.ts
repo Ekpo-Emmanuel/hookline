@@ -1,5 +1,6 @@
 import 'reflect-metadata';
-import type { LoggerService, LogLevel } from '@nestjs/common';
+import { localDeliveryWarning } from '@hookline/shared/destinations';
+import { Logger, type LoggerService, type LogLevel } from '@nestjs/common';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import type { Express } from 'express';
 import { AppModule } from './app.module.js';
@@ -27,5 +28,7 @@ export async function createApp(config: Config, logger?: LoggerService | LogLeve
   configureBodyParsing(app, config);
   app.useGlobalFilters(new SafeExceptionFilter(app.get(HttpAdapterHost).httpAdapter));
   app.enableShutdownHooks();
+  const warning = localDeliveryWarning(config.targetPolicy);
+  if (warning) new Logger('Startup').warn(warning);
   return app;
 }

@@ -25,6 +25,10 @@
       "types": "./dist/dashboard-token.d.ts",
       "default": "./dist/dashboard-token.js"
     },
+    "./local-only": {
+      "types": "./dist/local-only.d.ts",
+      "default": "./dist/local-only.js"
+    },
     "./secrets": {
       "types": "./dist/secrets.d.ts",
       "default": "./dist/secrets.js"

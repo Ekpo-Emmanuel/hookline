@@ -10,10 +10,13 @@ import { lookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import type { LookupFunction } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import { RESPONSE_SNIPPET_MAX_CHARS } from '@hookline/db';
 import {
   checkDestinationUrl,
   isBlockedAddress,
+  isLocalNetworkAddress,
+  type LocalInterface,
   type TargetPolicy,
 } from '@hookline/shared/destinations';
 
@@ -54,9 +57,14 @@ export interface PostRequest {
   resolve?: Resolve | undefined;
   /** Replaced only by tests, to reach a local server through a hostname. */
   isBlocked?: ((address: string) => boolean) | undefined;
+  /** Replaced only by tests. */
+  interfaces?: (() => LocalInterface[]) | undefined;
   /** Replaced only by tests, to trust a generated certificate. */
   ca?: string | undefined;
 }
+
+const systemInterfaces = (): LocalInterface[] =>
+  Object.values(networkInterfaces()).flatMap((list) => list ?? []);
 
 const TIMED_OUT = Symbol('timed out');
 
@@ -89,7 +97,7 @@ async function send(request: PostRequest, signal: AbortSignal): Promise<PostResu
   // The stored URL is checked again: the rules or PUBLIC_BASE_URL may have changed.
   const checked = checkDestinationUrl(request.url, request.policy);
   if (!checked.ok) return failure('blocked_address', checked.problem);
-  const { url, host, family, port, allowlisted } = checked;
+  const { url, host, family, port, allowlisted, localHost } = checked;
 
   let addresses: ResolvedAddress[];
   if (family !== 0) {
@@ -107,11 +115,22 @@ async function send(request: PostRequest, signal: AbortSignal): Promise<PostResu
   if (!first) return failure('connection_error', 'DNS lookup returned no addresses');
 
   // One blocked address rejects the destination. `allowlisted` is true only for a
-  // listed IP literal, so a DNS answer never gets that exception.
-  const isBlocked = request.isBlocked ?? isBlockedAddress;
+  // listed IP literal, so a DNS answer never gets that exception. A listed local name
+  // has the opposite rule: every address must be on the local network.
+  let isBlocked = request.isBlocked ?? isBlockedAddress;
+  if (localHost) {
+    const interfaces = (request.interfaces ?? systemInterfaces)();
+    isBlocked = (address) => !isLocalNetworkAddress(address, interfaces);
+  }
   const blocked = allowlisted ? undefined : addresses.find((entry) => isBlocked(entry.address));
   if (blocked) {
-    return failure('blocked_address', 'Resolves to a private or reserved address', blocked.address);
+    return failure(
+      'blocked_address',
+      localHost
+        ? 'A local name resolves outside the local network'
+        : 'Resolves to a private or reserved address',
+      blocked.address,
+    );
   }
 
   // Returns only what was checked, whatever DNS would answer now.

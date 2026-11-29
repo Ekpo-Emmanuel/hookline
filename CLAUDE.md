@@ -567,9 +567,26 @@ Built so far:
   native packages, which does not show that they run.
 - **Cookies are host-only:** tests check that no cookie of sign-in or sign-out has a
   `Domain`, and that sampled API requests set none.
-- **Open:** the images refuse `http://` destinations, private targets and an `http://`
-  API address, all of which a local Compose setup needs. Two narrow allowances, off by
-  default, need an approved design before any code.
+- **Local-only allowances** (`@hookline/shared/local-only`): the images refuse `http://`
+  destinations, private targets and an `http://` API address, which a Compose setup
+  needs. Two narrow settings, off by default and set by no image. Both take at most 5
+  exact `name:port` entries with one-word names (no dots, IP literals, wildcards or
+  `localhost`), **refuse to start unless the service's public address is on
+  `localhost`, `127.0.0.1` or `[::1]`**, and log a loud warning at startup.
+  - `LOCAL_ONLY_DELIVERY_HOSTS` (API, worker; guard `PUBLIC_BASE_URL`): `http` or
+    `https` delivery to that name and port. Hookline's own service names and
+    `metadata` are reserved. At delivery **every** resolved address must be private
+    (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7` except `fd00:ec2::/32`) **and on
+    a subnet that the worker is directly attached to**, so a name answered from
+    elsewhere is refused. Pinning and the redirect rule are unchanged, and private IP
+    literals stay blocked.
+  - `LOCAL_ONLY_HTTP_API_HOSTS` (dashboard; guard `BETTER_AUTH_URL`): an `http://`
+    `HOOKLINE_API_URL` with that name and port. **The name is not resolved or checked:**
+    wherever it leads, the 60-second token goes there unencrypted.
+  - The guard cannot stop someone who also gives a deployment a local public address.
+  - `DELIVERY_ALLOWED_PRIVATE_TARGETS` is unchanged, for `pnpm dev`.
+- **A local-only dev login** was approved in principle. Its detailed design waits for
+  approval, and none of it is built.
 
 ## Known limits
 

@@ -1,3 +1,4 @@
+import { localDeliveryWarning } from '@hookline/shared/destinations';
 import {
   type DynamicModule,
   Inject,
@@ -18,6 +19,8 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
   constructor(@Inject(CONFIG) private readonly config: Config) {}
 
   onApplicationBootstrap(): void {
+    const warning = localDeliveryWarning(this.config.targetPolicy);
+    if (warning) this.logger.warn(warning);
     this.runtime = startDeliveryRuntime(this.config, {
       log: (message) => {
         this.logger.log(message);

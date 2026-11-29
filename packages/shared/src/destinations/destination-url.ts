@@ -6,6 +6,22 @@
  * `isBlockedAddress` before it connects.
  */
 import { BlockList, isIP } from 'node:net';
+import { localOnlyWarning, parseLocalHosts } from '../local-only.js';
+
+/**
+ * Never covered by the delivery allowance: Hookline's own services, so that nobody can
+ * aim a delivery at them, and the short name of a cloud's metadata server.
+ */
+export const RESERVED_DELIVERY_HOSTS = [
+  'postgres',
+  'redis',
+  'api',
+  'web',
+  'worker',
+  'tools',
+  'sweeper',
+  'metadata',
+];
 
 const MAX_LENGTH = 2048;
 
@@ -51,6 +67,11 @@ export interface TargetPolicy {
   allowHttp: boolean;
   /** Exact `ip:port` loopback targets, as `parseAllowedPrivateTargets` returns them. */
   allowedPrivateTargets: ReadonlySet<string>;
+  /**
+   * Exact `name:port` targets on the local container network, from
+   * LOCAL_ONLY_DELIVERY_HOSTS. Empty unless that is set.
+   */
+  localHosts: ReadonlySet<string>;
   /** Hookline's own public URL. Destinations on its host would loop. */
   publicBaseUrl: string;
 }
@@ -58,6 +79,7 @@ export interface TargetPolicy {
 export function loadTargetPolicy(settings: {
   nodeEnv: string | undefined;
   allowedPrivateTargets: string | undefined;
+  localDeliveryHosts?: string | undefined;
   publicBaseUrl: string;
 }): TargetPolicy {
   const list = settings.allowedPrivateTargets ?? '';
@@ -69,8 +91,70 @@ export function loadTargetPolicy(settings: {
   return {
     allowHttp: settings.nodeEnv === 'development',
     allowedPrivateTargets: parseAllowedPrivateTargets(list),
+    localHosts: parseLocalHosts({
+      variable: 'LOCAL_ONLY_DELIVERY_HOSTS',
+      value: settings.localDeliveryHosts,
+      reserved: RESERVED_DELIVERY_HOSTS,
+      publicVariable: 'PUBLIC_BASE_URL',
+      publicUrl: settings.publicBaseUrl,
+    }),
     publicBaseUrl: settings.publicBaseUrl,
   };
+}
+
+/** One of this machine's network interfaces, as `os.networkInterfaces()` lists it. */
+export interface LocalInterface {
+  /** The address with its prefix length, such as `172.18.0.3/16`. */
+  cidr: string | null;
+  internal: boolean;
+}
+
+const privateIpv4 = blockList('ipv4', [
+  ['10.0.0.0', 8],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+]);
+const uniqueLocalIpv6 = blockList('ipv6', [['fc00::', 7]]);
+// Inside the unique local range, and where a cloud serves its metadata.
+const metadataIpv6 = blockList('ipv6', [['fd00:ec2::', 32]]);
+
+/**
+ * What a name in LOCAL_ONLY_DELIVERY_HOSTS may resolve to: a private address that is on
+ * a network this machine is directly attached to. In a container that is the Compose
+ * network. So if the name is answered by something else, such as a machine elsewhere on
+ * the host's network, it is refused. Loopback, link-local (which holds the cloud
+ * metadata address), carrier-grade NAT and public addresses are never private.
+ */
+export function isLocalNetworkAddress(
+  address: string,
+  interfaces: readonly LocalInterface[],
+): boolean {
+  const family = isIP(address);
+  if (family === 0) return false;
+  const type = family === 4 ? 'ipv4' : 'ipv6';
+  const isPrivate =
+    family === 4
+      ? privateIpv4.check(address, type)
+      : uniqueLocalIpv6.check(address, type) && !metadataIpv6.check(address, type);
+  return (
+    isPrivate &&
+    interfaces.some(({ cidr, internal }) => {
+      const [network = '', prefix = ''] = (cidr ?? '').split('/');
+      if (internal || isIP(network) !== family || prefix === '') return false;
+      const subnet = new BlockList();
+      subnet.addSubnet(network, Number(prefix), type);
+      return subnet.check(address, type);
+    })
+  );
+}
+
+/** What to log at startup, or undefined while the delivery allowance is off. */
+export function localDeliveryWarning({ localHosts }: TargetPolicy): string | undefined {
+  if (localHosts.size === 0) return undefined;
+  return localOnlyWarning('LOCAL_ONLY_DELIVERY_HOSTS', [
+    `Deliveries may go, over http too, to: ${[...localHosts].join(', ')}`,
+    'Only to addresses on a network that this machine is directly attached to.',
+  ]);
 }
 
 /** Parses `127.0.0.1:4000,[::1]:4000`. Loopback addresses with explicit ports only. */
@@ -117,6 +201,11 @@ export type DestinationUrlCheck =
       port: number;
       /** An explicitly allowed local target. Never true for a hostname. */
       allowlisted: boolean;
+      /**
+       * A name in LOCAL_ONLY_DELIVERY_HOSTS. Its addresses must then be on the local
+       * container network: see isLocalNetworkAddress.
+       */
+      localHost: boolean;
     };
 
 export function checkDestinationUrl(value: string, policy: TargetPolicy): DestinationUrlCheck {
@@ -136,8 +225,11 @@ export function checkDestinationUrl(value: string, policy: TargetPolicy): Destin
   const family = isIP(host);
   const port = portOf(url);
   const allowlisted = family !== 0 && policy.allowedPrivateTargets.has(targetKey(host, port));
+  // The name exactly as listed: a trailing dot, which stripHost removes, is not it.
+  const localHost =
+    family === 0 && url.hostname === host && policy.localHosts.has(targetKey(host, port));
 
-  if (url.protocol === 'http:' && !policy.allowHttp && !allowlisted) {
+  if (url.protocol === 'http:' && !policy.allowHttp && !allowlisted && !localHost) {
     return refuse('URL must use https');
   }
   if (url.username || url.password) return refuse('URL must not contain credentials');
@@ -156,7 +248,7 @@ export function checkDestinationUrl(value: string, policy: TargetPolicy): Destin
     }
   }
 
-  return { ok: true, url, host, family, port, allowlisted };
+  return { ok: true, url, host, family, port, allowlisted, localHost };
 }
 
 /**
