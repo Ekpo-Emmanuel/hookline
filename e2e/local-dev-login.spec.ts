@@ -19,7 +19,7 @@ let dashboard: Awaited<ReturnType<typeof startDashboard>>;
 interface Client {
   connect(): Promise<void>;
   end(): Promise<void>;
-  query<Row>(text: string): Promise<{ rows: Row[] }>;
+  query(text: string): Promise<{ rows: { n: number }[] }>;
 }
 let database: Client;
 
@@ -53,7 +53,7 @@ test.afterAll(async () => {
 });
 
 const count = async (table: 'users' | 'accounts' | 'sessions') =>
-  (await database.query<{ n: number }>(`SELECT count(*)::int AS n FROM auth.${table}`)).rows[0]?.n;
+  (await database.query(`SELECT count(*)::int AS n FROM auth.${table}`)).rows[0]?.n;
 
 test('the page says what the sign-in is, and signs the local developer in and out', async ({
   page,

@@ -4,10 +4,10 @@ import { localDevRequestProblem } from './local-dev-request';
 const BASE = 'http://127.0.0.1:3001';
 const GOOD = { host: '127.0.0.1:3001', origin: BASE };
 
-const problem = (changes: Record<string, string | null>, base = BASE) => {
+const problem = (changes: Partial<Record<string, string | null>>, base = BASE) => {
   const headers = new Headers();
   for (const [name, value] of Object.entries({ ...GOOD, ...changes })) {
-    if (value !== null) headers.set(name, value);
+    if (typeof value === 'string') headers.set(name, value);
   }
   return localDevRequestProblem(headers, base);
 };

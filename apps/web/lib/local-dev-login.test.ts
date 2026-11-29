@@ -115,8 +115,7 @@ describe('the settings', () => {
   const load = (changes: Record<string, string>) => () => loadAuthConfig(environment(changes));
 
   it('has the local sign-in off by default, and still requires GitHub', () => {
-    const plain = environment(GITHUB) as Record<string, string>;
-    delete plain['LOCAL_ONLY_DEV_LOGIN'];
+    const plain = { ...environment(GITHUB), LOCAL_ONLY_DEV_LOGIN: undefined };
     expect(loadAuthConfig(plain)).toMatchObject({ devLogin: false, githubEnabled: true });
 
     for (const name of Object.keys(GITHUB)) {
@@ -220,8 +219,7 @@ describe('while it is on', () => {
 
   it.each(['host', 'origin'])('creates no session without %s', async (name) => {
     await seed();
-    const headers: Record<string, string> = { ...GOOD };
-    delete headers[name];
+    const headers = Object.fromEntries(Object.entries(GOOD).filter(([key]) => key !== name));
 
     await expect(signIn(authFor(), headers)).rejects.toThrow('refused');
     expect(await rows()).toMatchObject({ sessions: 0 });
