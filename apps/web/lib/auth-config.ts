@@ -1,4 +1,5 @@
 /** The settings of signing in. Used on the server only. */
+import { localOnlyWarning, parseDevLogin } from '@hookline/shared/local-only';
 
 export const MIN_SECRET_LENGTH = 32;
 
@@ -9,8 +10,12 @@ export interface AuthConfig {
   secret: string;
   /** The dashboard's own origin. GitHub sends the browser back to it. */
   baseUrl: string;
+  /** False only with the local development sign-in on and no GitHub settings. */
+  githubEnabled: boolean;
   githubClientId: string;
   githubClientSecret: string;
+  /** LOCAL_ONLY_DEV_LOGIN: sign-in without a password, for local use. */
+  devLogin: boolean;
   /** The numeric IDs of the GitHub accounts that may sign in. */
   allowedGithubIds: ReadonlySet<string>;
   /** For the sign-in limits. Without it, each process counts on its own. */
@@ -29,7 +34,27 @@ export function loadAuthConfig(env: Readonly<Record<string, string | undefined>>
   const value = (name: string) => env[name] ?? '';
   const problems: string[] = [];
 
-  for (const name of ['AUTH_DATABASE_URL', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET']) {
+  let devLogin = false;
+  try {
+    devLogin = parseDevLogin({
+      value: env['LOCAL_ONLY_DEV_LOGIN'],
+      publicVariable: 'BETTER_AUTH_URL',
+      publicUrl: value('BETTER_AUTH_URL'),
+    });
+  } catch (error) {
+    problems.push((error as Error).message);
+  }
+  // With the local sign-in on, GitHub may be left out, but only as a whole.
+  const githubEnabled =
+    !devLogin ||
+    ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'ALLOWED_GITHUB_IDS'].some(
+      (name) => value(name) !== '',
+    );
+
+  const required = githubEnabled
+    ? ['AUTH_DATABASE_URL', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET']
+    : ['AUTH_DATABASE_URL'];
+  for (const name of required) {
     if (value(name) === '') problems.push(`${name}: is required`);
   }
   if (value('BETTER_AUTH_SECRET').length < MIN_SECRET_LENGTH) {
@@ -46,7 +71,7 @@ export function loadAuthConfig(env: Readonly<Record<string, string | undefined>>
     .split(',')
     .map((id) => id.trim())
     .filter((id) => id !== '');
-  if (ids.length === 0 || !ids.every((id) => GITHUB_ID.test(id))) {
+  if (githubEnabled && (ids.length === 0 || !ids.every((id) => GITHUB_ID.test(id)))) {
     problems.push('ALLOWED_GITHUB_IDS: must list numeric GitHub user IDs, separated by commas');
   }
 
@@ -66,6 +91,8 @@ export function loadAuthConfig(env: Readonly<Record<string, string | undefined>>
     databaseUrl: value('AUTH_DATABASE_URL'),
     secret: value('BETTER_AUTH_SECRET'),
     baseUrl: url.origin,
+    githubEnabled,
+    devLogin,
     githubClientId: value('GITHUB_CLIENT_ID'),
     githubClientSecret: value('GITHUB_CLIENT_SECRET'),
     allowedGithubIds: new Set(ids),
@@ -73,4 +100,14 @@ export function loadAuthConfig(env: Readonly<Record<string, string | undefined>>
     redisPrefix: value('QUEUE_PREFIX') || 'hookline',
     trustedProxyHops: Number(hops),
   };
+}
+
+/** What to print at startup while the local development sign-in is on. */
+export function devLoginWarning(config: Pick<AuthConfig, 'devLogin' | 'baseUrl'>): string | null {
+  if (!config.devLogin) return null;
+  return localOnlyWarning('LOCAL_ONLY_DEV_LOGIN', [
+    `Anyone who can reach this dashboard can sign in WITHOUT A PASSWORD (${config.baseUrl}).`,
+    'Request headers do not keep strangers out: whoever sends a request chooses them.',
+    'Publish the dashboard port on 127.0.0.1 only.',
+  ]);
 }

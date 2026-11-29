@@ -136,7 +136,12 @@ async function signIn(name: keyof typeof PEOPLE) {
 }
 
 const userOf = (headers: Headers, allowed = ALLOWED) =>
-  sessionUser(auth, authDatabase(pool), new Set(allowed), headers);
+  sessionUser(
+    auth,
+    authDatabase(pool),
+    { allowedGithubIds: new Set(allowed), devLogin: false },
+    headers,
+  );
 
 async function rows() {
   const count = async (table: string) =>
