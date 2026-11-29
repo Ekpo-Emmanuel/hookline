@@ -50,6 +50,28 @@ deployed.
 
 `DASHBOARD_PASSWORD` and `DASHBOARD_SESSION_SECRET` are no longer used: delete them.
 
+### Signing in without GitHub, on your own machine
+
+For trying Hookline locally, you can skip steps 4 and 5:
+
+1. In `.env`, set `LOCAL_ONLY_DEV_LOGIN=enabled` and
+   `BETTER_AUTH_URL=http://127.0.0.1:3001`. Leave the three GitHub settings empty, or
+   set all three to keep GitHub sign-in too.
+2. Run `pnpm db:seed-dev-user`. It creates one user, "Local developer", with its own
+   empty workspace, "Local demo".
+3. Start `pnpm dev:api` and `pnpm dev:web`, open http://127.0.0.1:3001 and choose
+   **Sign in as local developer**.
+
+> **Warning: this sign-in has no password.** Anyone who can reach the dashboard can use
+> it. The dashboard checks that a request's `Host`, forwarding headers and `Origin` are
+> local, but whoever sends a request chooses its headers, so these checks do not keep out
+> someone who can connect to the dashboard. What protects you is that its port is
+> reachable from your own machine only: keep it on `127.0.0.1`, and put no proxy or
+> tunnel in front of it. `pnpm dev:web` listens on `127.0.0.1`.
+
+Setting `LOCAL_ONLY_DEV_LOGIN` back to empty and restarting the dashboard ends the local
+developer's sessions at once.
+
 ## API keys
 
 Scripts call the management API with `Authorization: Bearer <key>`. A key belongs to one
