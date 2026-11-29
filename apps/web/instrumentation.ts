@@ -3,8 +3,10 @@ export async function register(): Promise<void> {
   if (process.env['NEXT_RUNTIME'] !== 'nodejs') return;
   const { loadAuthConfig } = await import('./lib/auth-config');
   const { databaseUrl } = loadAuthConfig(process.env);
-  const { loadApiConfig } = await import('./lib/api-config');
+  const { apiAddressWarning, loadApiConfig } = await import('./lib/api-config');
   loadApiConfig(process.env);
+  const warning = apiAddressWarning(process.env);
+  if (warning) console.warn(warning);
 
   const { default: pg } = await import('pg');
   const { assertLimitedLogin } = await import('./lib/auth-database-check');

@@ -134,6 +134,10 @@ try {
       `${service}: ${found.arch}, user ${user}, ${String(found.seen)} files, unwanted: ${found.bad.join(' ') || 'none'}`,
     );
     if (user !== 'node') throw new Error(`${service} does not run as the node user`);
+    const preset = docker(['image', 'inspect', '-f', '{{json .Config.Env}}', image]);
+    if (preset.includes('LOCAL_ONLY_')) {
+      throw new Error(`${service} comes with a local-only allowance set`);
+    }
     if (found.bad.length > 0) throw new Error(`${service} holds files that it should not`);
   }
 
