@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { createRequire } from 'node:module';
 import { startDashboard } from './dashboard';
 import { expect, expectAccessible, stack, test } from './fixtures';
@@ -189,6 +190,79 @@ for (const [name, headers, reason] of REFUSED_BY_HOOKLINE) {
     await expect.poll(refusals).toBeGreaterThan(before);
   });
 }
+
+/**
+ * The same form, written by hand onto a socket, so that it can carry a header twice.
+ * node:http refuses to send two Host headers.
+ */
+async function postRaw(port: number, lines: string[]) {
+  const html = await (await fetch(`${BASE}/login`)).text();
+  const field = /name="(\$ACTION_ID_[0-9a-f]+)"/.exec(html)?.[1];
+  if (!field) throw new Error('The form has no action field');
+  const boundary = `----e2e${randomBytes(8).toString('hex')}`;
+  const body = `--${boundary}\r\nContent-Disposition: form-data; name="${field}"\r\n\r\n\r\n--${boundary}--\r\n`;
+  const head = [
+    'POST /login HTTP/1.1',
+    ...lines,
+    `Content-Type: multipart/form-data; boundary=${boundary}`,
+    `Content-Length: ${String(Buffer.byteLength(body))}`,
+    'Connection: close',
+    '',
+    '',
+  ].join('\r\n');
+  return new Promise<{ status: number; cookies: string[] }>((resolve, reject) => {
+    let text = '';
+    const socket = connect(port, '127.0.0.1', () => socket.write(head + body));
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      text += chunk;
+    });
+    socket.on('error', reject);
+    socket.on('close', () => {
+      const answer = text.split('\r\n\r\n')[0] ?? '';
+      resolve({
+        status: Number(/^HTTP\/1\.1 (\d+)/.exec(answer)?.[1] ?? 0),
+        cookies: answer
+          .split('\r\n')
+          .filter((line) => /^set-cookie:/i.test(line))
+          .map((line) => line.slice('set-cookie:'.length).trim()),
+      });
+    });
+  });
+}
+
+/**
+ * Two Host headers. Node's HTTP server keeps the first and silently drops the rest, so
+ * the dashboard never sees a second one: the check judges the first alone. A request
+ * whose first Host is public is refused; one whose first is local is not, whatever
+ * follows. The second test records that limit, so that a change in it shows up here. It
+ * does not matter while nothing sits in front of the dashboard (the port is on
+ * 127.0.0.1 only), but a proxy that reads the other Host would see it differently.
+ */
+test('two Host headers, a public one first, get no session', async () => {
+  const sessions = await count('sessions');
+  const refusals = () =>
+    readFileSync(dashboard.logFile, 'utf8').split('local development sign-in refused: host\n')
+      .length;
+  const before = refusals();
+
+  const answer = await postRaw(PORT, [`Host: ${EVIL}`, `Host: ${HOST}`, `Origin: http://${EVIL}`]);
+
+  expect(signedIn(answer.cookies)).toBe(false);
+  expect(await count('sessions')).toBe(sessions);
+  await expect.poll(refusals).toBeGreaterThan(before);
+});
+
+test('two Host headers, a local one first, are read as that one alone (a known limit)', async () => {
+  for (const second of [EVIL, HOST]) {
+    const before = (await count('sessions')) ?? 0;
+
+    const answer = await postRaw(PORT, [`Host: ${HOST}`, `Host: ${second}`, `Origin: ${BASE}`]);
+
+    expect(signedIn(answer.cookies)).toBe(true);
+    expect(await count('sessions')).toBe(before + 1);
+  }
+});
 
 test("another site's Origin gets no session", async () => {
   const sessions = await count('sessions');
