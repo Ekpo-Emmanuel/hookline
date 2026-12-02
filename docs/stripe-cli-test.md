@@ -24,7 +24,7 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 Then, from the repository root:
 
 ```powershell
-docker compose up -d --wait
+docker compose up -d --wait postgres redis
 pnpm install
 pnpm db:migrate
 pnpm api-key:create --name stripe-cli-test

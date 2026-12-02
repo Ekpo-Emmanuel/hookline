@@ -1,4 +1,4 @@
-# One file, one image per service: build with --target api | worker | web | tools.
+# One file, one image per service: build with --target api | worker | web | tools | sink.
 # Build on a machine of the architecture that will run the image, so that native
 # packages are installed and traced for it. CI builds and checks amd64 only.
 
@@ -61,6 +61,13 @@ FROM runtime AS tools
 COPY --from=tools-deploy /out/ ./
 USER node
 CMD ["node", "dist/migrate.js"]
+
+# A local receiver for trying Hookline out, which can be made to fail. Not a service of
+# Hookline: only compose.override.yaml uses it.
+FROM runtime AS sink
+COPY --chown=node:node scripts/sink.mjs ./sink.mjs
+USER node
+CMD ["node", "sink.mjs"]
 
 FROM runtime AS web
 COPY --from=web-build /repo/apps/web/.next/standalone/ ./

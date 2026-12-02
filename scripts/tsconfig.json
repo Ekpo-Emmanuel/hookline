@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // Vitest transforms these files itself. This only type checks them.
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "composite": false
+  },
+  "include": ["**/*.ts", "**/*.d.mts"]
+}
