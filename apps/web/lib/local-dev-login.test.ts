@@ -10,7 +10,12 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { devLoginWarning, loadAuthConfig } from './auth-config';
 import { type Auth, authDatabase, createAuth, sessionUser } from './auth-server';
-import { type LocalDevApi, localDevLogin, localDevRefusal } from './local-dev-login';
+import {
+  type LocalDevApi,
+  localDevLogin,
+  localDevRefusal,
+  signInLocalDevWith,
+} from './local-dev-login';
 
 const BASE = 'http://127.0.0.1:3001';
 const GOOD = { host: '127.0.0.1:3001', origin: BASE };
@@ -255,6 +260,65 @@ describe('while it is on', () => {
 
     await expect(signIn(authFor())).rejects.toThrow('refused');
     expect(await rows()).toMatchObject({ sessions: 0 });
+  });
+});
+
+/**
+ * The action and the plugin each check the request. Each test below keeps one of the two
+ * copies from being the only one that works: removing either must fail a test.
+ */
+describe('the action and the plugin check the request apart', () => {
+  const BAD = [
+    ['a public Host', { ...GOOD, host: 'hookline.example.com' }],
+    ['a forwarded public host', { ...GOOD, 'x-forwarded-host': 'hookline.example.com' }],
+    ["another site's Origin", { ...GOOD, origin: 'https://evil.example.com' }],
+  ] as const;
+
+  it.each(BAD)('the action refuses %s before it reaches the plugin', async (_name, headers) => {
+    const reached = vi.fn(() => Promise.resolve({ headers: new Headers() }));
+
+    expect(await signInLocalDevWith({ signInLocalDev: reached }, ON, new Headers(headers))).toBe(
+      false,
+    );
+    expect(reached).not.toHaveBeenCalled();
+  });
+
+  it('the action refuses while the setting is off, before it reaches the plugin', async () => {
+    const reached = vi.fn(() => Promise.resolve({ headers: new Headers() }));
+
+    expect(await signInLocalDevWith({ signInLocalDev: reached }, OFF, new Headers(GOOD))).toBe(
+      false,
+    );
+    expect(reached).not.toHaveBeenCalled();
+  });
+
+  it('the action passes a good request to the plugin', async () => {
+    const reached = vi.fn(() => Promise.resolve({ headers: new Headers() }));
+
+    expect(await signInLocalDevWith({ signInLocalDev: reached }, ON, new Headers(GOOD))).toBe(true);
+    expect(reached).toHaveBeenCalledOnce();
+  });
+
+  it.each(BAD)('the plugin alone refuses %s, called without the action', async (_name, headers) => {
+    await seed();
+
+    await expect(signIn(authFor(), headers)).rejects.toThrow('refused');
+    expect(await rows()).toMatchObject({ sessions: 0 });
+  });
+
+  it('the plugin alone refuses while the setting is off', async () => {
+    await seed();
+
+    await expect(signIn(forcedOn())).rejects.toThrow('refused');
+    expect(await rows()).toMatchObject({ sessions: 0 });
+  });
+
+  it('the action and the plugin together sign in a good request', async () => {
+    await seed();
+    const api = authFor().api as unknown as LocalDevApi;
+
+    expect(await signInLocalDevWith(api, ON, new Headers(GOOD))).toBe(true);
+    expect(await rows()).toMatchObject({ sessions: 1 });
   });
 });
 

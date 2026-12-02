@@ -58,6 +58,34 @@ export function localDevLogin(config: Pick<AuthConfig, 'devLogin' | 'baseUrl'>) 
   } satisfies BetterAuthPlugin;
 }
 
+/**
+ * The action's side: its own copy of the request check, then the plugin's call. False if
+ * this request may not sign in. The plugin checks again, so the two copies are tested
+ * apart: a fake plugin shows that this one refuses before the plugin is reached.
+ */
+export async function signInLocalDevWith(
+  api: Partial<LocalDevApi>,
+  config: Pick<AuthConfig, 'devLogin' | 'baseUrl'>,
+  headers: Headers,
+): Promise<boolean> {
+  const problem = localDevRefusal(config, headers);
+  if (problem !== null) {
+    console.warn(`auth: local development sign-in refused: ${problem}`);
+    return false;
+  }
+  try {
+    // nextCookies hands the session cookie to Next.js.
+    await api.signInLocalDev?.({ headers, returnHeaders: true });
+    return api.signInLocalDev !== undefined;
+  } catch (error) {
+    // The plugin logs why it refused. Anything else keeps its message to itself.
+    if (!(error instanceof APIError)) {
+      console.error('auth: local development sign-in failed');
+    }
+    return false;
+  }
+}
+
 /** The plugin's call. Better Auth cannot type an endpoint that is only sometimes there. */
 export interface LocalDevApi {
   signInLocalDev(input: { headers: Headers; returnHeaders: true }): Promise<{ headers: Headers }>;

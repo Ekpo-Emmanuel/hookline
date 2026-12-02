@@ -4,7 +4,6 @@
  */
 import 'server-only';
 import { createRateLimiter } from '@hookline/limits';
-import { APIError } from 'better-auth/api';
 import { nextCookies } from 'better-auth/next-js';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -12,7 +11,7 @@ import pg from 'pg';
 import { cache } from 'react';
 import { loadAuthConfig } from './auth-config';
 import { authDatabase, createAuth, type SignedInUser, sessionUser } from './auth-server';
-import { type LocalDevApi, localDevRefusal } from './local-dev-login';
+import { signInLocalDevWith } from './local-dev-login';
 import { usesSecureCookies } from './secure-cookies';
 import { checkSignInLimit, type SignInStep } from './sign-in-limit';
 
@@ -98,26 +97,7 @@ export function signInMethods() {
 /** The local development sign-in. False if this request may not use it. */
 export async function startLocalDevSession(): Promise<boolean> {
   const { auth, config } = connection();
-  const requestHeaders = await headers();
-  const problem = localDevRefusal(config, requestHeaders);
-  if (problem !== null) {
-    console.warn(`auth: local development sign-in refused: ${problem}`);
-    return false;
-  }
-  try {
-    // nextCookies hands the session cookie to Next.js.
-    await (auth.api as unknown as LocalDevApi).signInLocalDev({
-      headers: requestHeaders,
-      returnHeaders: true,
-    });
-    return true;
-  } catch (error) {
-    // The plugin logs why it refused. Anything else keeps its message to itself.
-    if (!(error instanceof APIError)) {
-      console.error('auth: local development sign-in failed');
-    }
-    return false;
-  }
+  return signInLocalDevWith(auth.api, config, await headers());
 }
 
 /** Ends the session in the database, so that a copy of its cookie stops working. */
