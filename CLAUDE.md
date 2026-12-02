@@ -605,6 +605,12 @@ Built so far:
   - **Allow-list exception**, on every session check, only if the setting is on, the user
     is the fixed ID **and** it has exactly its own account. Turning the setting off ends
     those sessions.
+  - **Two `Host` headers:** Node's server keeps the first and drops the rest, so the
+    check judges the first alone. A public one first is refused; a local one first is
+    accepted whatever follows (`e2e/local-dev-login.spec.ts` records both). A proxy
+    that read the other one would disagree, which the loopback-only port rules out.
+  - **The action and the plugin each run the check**, and tests keep either copy from
+    being the only one that works (`signInLocalDevWith` against a fake plugin).
   - **The header checks are not network protection:** callers choose their headers.
     Publish the dashboard on `127.0.0.1` only. **A test that every published Compose
     port is bound to `127.0.0.1` is still to be written, with the Compose files.**
