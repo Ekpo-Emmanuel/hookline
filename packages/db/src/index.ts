@@ -4,5 +4,6 @@ export * from './client.js';
 export * from './default-workspace.js';
 export * from './local-dev-user.js';
 export * from './quotas.js';
+export * from './seed-demo.js';
 export * from './run-migrations.js';
 export * from './schema/index.js';

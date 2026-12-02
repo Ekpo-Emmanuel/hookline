@@ -46,6 +46,24 @@ services:
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
 
+  # Fills the demo workspace: two sources, two destinations that point at the sink, and
+  # a few signed events, all through the API. Safe to repeat.
+  seed-demo:
+    image: hookline-tools:local
+    command: ['node', 'dist/seed-demo-cli.js']
+    env_file: [{ path: .local/tools.env, required: false }]
+    environment:
+      LOCAL_ONLY_DEV_LOGIN: enabled
+      SEED_API_URL: http://api:3000
+      SEED_SINK_URL: http://sink:4000
+    depends_on:
+      seed-dev-user: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+      sink: { condition: service_healthy }
+    restart: 'no'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
   api:
     environment:
       # Deliveries may go to the sink, and only to it, over plain http.
@@ -67,3 +85,4 @@ services:
       LOCAL_ONLY_DEV_LOGIN: enabled
     depends_on:
       seed-dev-user: { condition: service_completed_successfully }
+      seed-demo: { condition: service_completed_successfully }

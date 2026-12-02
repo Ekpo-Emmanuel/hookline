@@ -45,7 +45,9 @@ export function createSink({ publishedControlPort }) {
       if (bytes > MAX_DELIVERY_BYTES) tooBig = true;
     });
     request.on('end', () => {
-      const status = state.mode === 'fail' ? 500 : 200;
+      // /fail is for the demo: it never succeeds, so that retries show without a switch.
+      const failing = state.mode === 'fail' || (request.url ?? '').split('?')[0] === '/fail';
+      const status = failing ? 500 : 200;
       state.received += 1;
       state.recent.unshift({
         at: new Date().toISOString(),
@@ -56,7 +58,7 @@ export function createSink({ publishedControlPort }) {
       });
       state.recent.length = Math.min(state.recent.length, KEEP_RECENT);
       response.writeHead(tooBig ? 413 : status, { 'content-type': 'text/plain' });
-      response.end(state.mode === 'fail' ? 'the sink is set to fail\n' : 'ok\n');
+      response.end(failing ? 'the sink is set to fail\n' : 'ok\n');
     });
   };
 

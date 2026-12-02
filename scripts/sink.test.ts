@@ -69,6 +69,25 @@ describe('the delivery port', () => {
     expect((await deliver()).status).toBe(200);
   });
 
+  it('answers 500 on /fail whatever the switch says, and says so in what it kept', async () => {
+    await send(control(), 'POST', '/reset', good());
+    expect((await setMode('succeed')).status).toBe(200);
+
+    const answer = await send(
+      sink.ports.delivery,
+      'POST',
+      '/fail',
+      { 'x-hookline-delivery-id': 'f' },
+      '{}',
+    );
+
+    expect(answer.status).toBe(500);
+    expect((await state()).recent[0]).toMatchObject({ deliveryId: 'f', answered: 500 });
+    // Another path that only starts the same way is not caught by it.
+    expect((await send(sink.ports.delivery, 'POST', '/failure', {}, '{}')).status).toBe(200);
+    expect((await send(sink.ports.delivery, 'POST', '/fail?x=1', {}, '{}')).status).toBe(500);
+  });
+
   it('takes any path and method, and checks no credential', async () => {
     const answer = await send(sink.ports.delivery, 'PUT', '/anything/at/all', {});
     expect(answer.status).toBe(200);
