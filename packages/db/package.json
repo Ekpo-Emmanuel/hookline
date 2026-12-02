@@ -28,7 +28,8 @@
     "migrate": "tsc -b && node --env-file-if-exists=../../.env dist/migrate.js",
     "create-api-key": "tsc -b && node --env-file-if-exists=../../.env dist/api-key-cli.js",
     "auth-login": "tsc -b && node --env-file-if-exists=../../.env dist/auth-login-cli.js",
-    "seed-dev-user": "tsc -b && node --env-file-if-exists=../../.env dist/local-dev-user-cli.js"
+    "seed-dev-user": "tsc -b && node --env-file-if-exists=../../.env dist/local-dev-user-cli.js",
+    "seed-demo": "tsc -b && node --env-file-if-exists=../../.env dist/seed-demo-cli.js"
   },
   "dependencies": {
     "@hookline/shared": "workspace:*",

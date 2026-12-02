@@ -636,6 +636,15 @@ Built so far:
     200 or 500 by a switch, keeps the last 100. The control port (4001) answers only a
     loopback `Host` plus the header `x-hookline-sink: control`, and sends no CORS header.
     `pnpm sink fail | succeed | reset | state`.
+  - **Demo data** (`seed-demo` job; `pnpm db:seed-demo`, `packages/db/src/seed-demo.ts`):
+    two sources (GitHub, Stripe), two destinations (`/hook` and `/fail` on the sink), three
+    routes and seven signed events in the "Local demo" workspace. It goes through the real
+    API with a key made for the run and **revoked at the end, also on failure**; the key
+    is sent only to `localhost`, `127.0.0.1`, `[::1]` or `api` (`SEED_API_URL`). It
+    prints no key, signing secret or ingest URL. Safe to repeat (skips if the demo sources
+    exist). The sink answers 500 on `/fail` whatever its switch says, so retries and the
+    breaker show without touching anything; the dead-letter queue needs 12 failed
+    attempts, about 17 to 34 hours, so it is empty at first.
   - **Tried by hand** (images built here, stack up, Windows with Docker Desktop):
     delivery to the sink 200; destinations at `postgres:5432`, `redis:6379` and
     `api:3000` refused at creation (400, reserved names); with the sink failing, a
@@ -799,6 +808,7 @@ pnpm db:migrate
 pnpm auth:keys      # prints secrets for .env; run it in your own terminal
 pnpm db:auth-login  # makes the login in AUTH_DATABASE_URL
 pnpm db:seed-dev-user  # only with LOCAL_ONLY_DEV_LOGIN=enabled
+pnpm db:seed-demo  # fills the demo workspace; needs a running API and sink
 node scripts/local-secrets.mjs  # once, then: docker compose up --build --wait
 pnpm sink fail  # or succeed | reset | state: the local sink
 pnpm api-key:create --name my-script  # a key for scripts; shown once

@@ -112,6 +112,12 @@ describe('the local override', () => {
       LOCAL_ONLY_DEV_LOGIN: 'enabled',
     });
     expect(settings('seed-dev-user')).toEqual({ LOCAL_ONLY_DEV_LOGIN: 'enabled' });
+    // The demo seed sends an API key to SEED_API_URL: it must stay inside the network.
+    expect(settings('seed-demo')).toEqual({
+      LOCAL_ONLY_DEV_LOGIN: 'enabled',
+      SEED_API_URL: 'http://api:3000',
+      SEED_SINK_URL: 'http://sink:4000',
+    });
   });
 
   it('allows delivery to the sink only, and not to a service that holds data', () => {
@@ -132,7 +138,7 @@ describe('the secrets', () => {
     expect(files('api')).toEqual(['.local/api.env']);
     expect(files('worker')).toEqual(['.local/worker.env']);
     expect(files('web')).toEqual(['.local/web.env']);
-    for (const name of ['migrate', 'auth-login', 'seed-dev-user']) {
+    for (const name of ['migrate', 'auth-login', 'seed-dev-user', 'seed-demo']) {
       expect(files(name)).toEqual(['.local/tools.env']);
     }
     expect(read('.gitignore')).toMatch(/^\.local\/$/m);
