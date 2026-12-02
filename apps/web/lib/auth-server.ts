@@ -8,12 +8,14 @@
  */
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import * as schema from '@hookline/db/auth';
+import { LOCAL_DEV_USER } from '@hookline/shared/local-only';
 import { type BetterAuthPlugin, betterAuth } from 'better-auth';
 import { github } from 'better-auth/social-providers';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type pg from 'pg';
 import type { AuthConfig } from './auth-config';
+import { isLocalDevAccounts, localDevLogin } from './local-dev-login';
 
 export const SESSION_SECONDS = 24 * 60 * 60;
 export const COOKIE_PREFIX = 'hookline';
@@ -52,24 +54,26 @@ export function createAuth({
     baseURL: config.baseUrl,
     secret: config.secret,
     database: drizzleAdapter(db, { provider: 'pg', schema, usePlural: true }),
-    socialProviders: {
-      github: {
-        ...credentials,
-        /**
-         * The gate. It runs on every sign-in, before Better Auth reads or writes a
-         * user, so a refused account leaves nothing behind. Hooks on the database come
-         * too late for that.
-         */
-        getUserInfo: async (token) => {
-          const info = await provider.getUserInfo(token);
-          if (!info) return null;
-          const { id } = info.data as { id?: unknown };
-          if (!config.allowedGithubIds.has(String(id))) return null;
-          if (!info.user.emailVerified) return null;
-          return info;
-        },
-      },
-    },
+    socialProviders: config.githubEnabled
+      ? {
+          github: {
+            ...credentials,
+            /**
+             * The gate. It runs on every sign-in, before Better Auth reads or writes a
+             * user, so a refused account leaves nothing behind. Hooks on the database
+             * come too late for that.
+             */
+            getUserInfo: async (token) => {
+              const info = await provider.getUserInfo(token);
+              if (!info) return null;
+              const { id } = info.data as { id?: unknown };
+              if (!config.allowedGithubIds.has(String(id))) return null;
+              if (!info.user.emailVerified) return null;
+              return info;
+            },
+          },
+        }
+      : {},
     account: {
       // A user is one GitHub account. A shared email does not join two of them.
       accountLinking: { disableImplicitLinking: true },
@@ -108,7 +112,8 @@ export function createAuth({
         console.error(`auth: ${level}: ${message}`);
       },
     },
-    plugins,
+    // First, so that a plugin that must come last stays last.
+    plugins: [...(config.devLogin ? [localDevLogin(config)] : []), ...plugins],
   });
 }
 
@@ -116,27 +121,35 @@ export type Auth = ReturnType<typeof createAuth>;
 
 export interface SignedInUser {
   userId: string;
+  /** Set when this is the local development sign-in. */
+  localDev?: true;
 }
 
 /**
  * The user of the request's session, if they may still use the dashboard. Better Auth
  * does not look at the allow list again after sign-in, so this does, on every call.
+ *
+ * The one exception to the allow list needs all of: the local development sign-in on,
+ * the session of its fixed user, and exactly that user's own account.
  */
 export async function sessionUser(
   auth: Auth,
   db: AuthDatabase,
-  allowedGithubIds: ReadonlySet<string>,
+  config: Pick<AuthConfig, 'allowedGithubIds' | 'devLogin'>,
   headers: Headers,
 ): Promise<SignedInUser | undefined> {
   const session = await auth.api.getSession({ headers });
   if (!session) return undefined;
+  const userId = session.user.id;
   const accounts = await db
-    .select({ githubId: schema.accounts.accountId })
+    .select({ providerId: schema.accounts.providerId, accountId: schema.accounts.accountId })
     .from(schema.accounts)
-    .where(
-      and(eq(schema.accounts.userId, session.user.id), eq(schema.accounts.providerId, 'github')),
-    );
+    .where(eq(schema.accounts.userId, userId));
+  if (userId === LOCAL_DEV_USER.id) {
+    return config.devLogin && isLocalDevAccounts(accounts) ? { userId, localDev: true } : undefined;
+  }
+  const github = accounts.filter(({ providerId }) => providerId === 'github');
   const allowed =
-    accounts.length > 0 && accounts.every(({ githubId }) => allowedGithubIds.has(githubId));
-  return allowed ? { userId: session.user.id } : undefined;
+    github.length > 0 && github.every(({ accountId }) => config.allowedGithubIds.has(accountId));
+  return allowed ? { userId } : undefined;
 }

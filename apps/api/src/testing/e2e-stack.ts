@@ -8,7 +8,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createAuthLogin, createDatabase } from '@hookline/db';
+import { createAuthLogin, createDatabase, seedLocalDevUser } from '@hookline/db';
 import { testRedisUrl } from '@hookline/queue/testing';
 import { loadConfig } from '@hookline/worker/config';
 import { startDeliveryRuntime } from '@hookline/worker/runtime';
@@ -33,6 +33,9 @@ const targets = {
 // The made-up GitHub ID of the owner in e2e/people.mjs, which this cannot import.
 const app = await startTestApp({ ...targets, DEFAULT_WORKSPACE_OWNER_GITHUB_ID: '3000001' });
 await app.queueReady();
+// For the dashboard that has the local development sign-in on. The other one has it
+// off, and must not let this user in.
+await seedLocalDevUser(app.db);
 
 // The dashboard's database login, made for this run only and dropped at the end. Roles
 // belong to the whole server, so no real one is touched.

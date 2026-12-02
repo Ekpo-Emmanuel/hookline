@@ -67,6 +67,50 @@ export function parseLocalHosts({
   return hosts;
 }
 
+/**
+ * The one user of the local development sign-in, and its workspace. Their IDs are
+ * fixed. `pnpm db:seed-dev-user` creates them; nothing that serves requests does.
+ */
+export const LOCAL_DEV_USER = {
+  id: '00000000-0000-7000-8000-0000000000de',
+  name: 'Local developer',
+  email: 'local-dev@hookline.invalid',
+  /** Its one account, which is not a GitHub one. */
+  providerId: 'local-dev',
+  accountId: 'local',
+} as const;
+
+export const LOCAL_DEV_WORKSPACE = {
+  id: '00000000-0000-7000-8000-000000000002',
+  name: 'Local demo',
+} as const;
+
+/**
+ * LOCAL_ONLY_DEV_LOGIN: off when unset or empty, on when exactly `enabled`. Anything
+ * else stops startup, as does turning it on while `publicUrl` is not a loopback one.
+ */
+export function parseDevLogin({
+  value,
+  publicVariable,
+  publicUrl,
+}: {
+  value: string | undefined;
+  publicVariable: string;
+  publicUrl: string;
+}): boolean {
+  if (value === undefined || value === '') return false;
+  if (value !== 'enabled') {
+    throw new Error('LOCAL_ONLY_DEV_LOGIN: leave it unset, or set it to "enabled"');
+  }
+  if (!isLoopbackUrl(publicUrl)) {
+    throw new Error(
+      `LOCAL_ONLY_DEV_LOGIN works only for local use: ${publicVariable} must be on ` +
+        'localhost, 127.0.0.1 or [::1]',
+    );
+  }
+  return true;
+}
+
 /** A warning that is hard to miss in a log. */
 export function localOnlyWarning(variable: string, lines: readonly string[]): string {
   const edge = '!'.repeat(72);

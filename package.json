@@ -22,6 +22,7 @@
     "db:migrate": "pnpm --filter @hookline/db run migrate",
     "auth:keys": "node packages/shared/scripts/auth-keys.mjs",
     "api-key:create": "pnpm --filter @hookline/db run create-api-key",
+    "db:seed-dev-user": "pnpm --filter @hookline/db run seed-dev-user",
     "db:auth-login": "pnpm --filter @hookline/db run auth-login"
   },
   "devDependencies": {

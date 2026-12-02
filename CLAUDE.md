@@ -585,8 +585,29 @@ Built so far:
     wherever it leads, the 60-second token goes there unencrypted.
   - The guard cannot stop someone who also gives a deployment a local public address.
   - `DELIVERY_ALLOWED_PRIVATE_TARGETS` is unchanged, for `pnpm dev`.
-- **A local-only dev login** was approved in principle. Its detailed design waits for
-  approval, and none of it is built.
+- **Local-only dev login** (`LOCAL_ONLY_DEV_LOGIN=enabled`, off by default, set by no
+  image; any other non-empty value stops startup): sign-in without a password.
+  - Guard: `BETTER_AUTH_URL` must be local, or the dashboard does not start. It warns
+    loudly. While on, the GitHub settings may all be empty (no GitHub button); a partial
+    set stops startup. GitHub sign-in is otherwise unchanged.
+  - One fixed user (`LOCAL_DEV_USER`) whose one account is `local-dev`, owner of a
+    separate "Local demo" workspace. Only `pnpm db:seed-dev-user` creates them (it needs
+    the setting and a local `PUBLIC_BASE_URL`). The sign-in takes no input and creates
+    no user or account; a missing user fails. The API is unchanged.
+  - A Better Auth plugin, added only while on, called by a Server Action. No new route
+    file. The existing sign-in rate limit applies.
+  - **Request checks** (`lib/local-dev-request.ts`), in the action and in the plugin,
+    refusing everything while off: `Host` local (`localhost`, `127.0.0.1`, `[::1]`, any
+    port); every host in `X-Forwarded-Host`, `X-Original-Host`, `X-Host`,
+    `X-Forwarded-Server` and `Forwarded` local; `Origin` equal to
+    `BETTER_AUTH_URL`'s. The action's check and the plugin's are the same function, so a
+    test cannot tell whether the action alone skipped it.
+  - **Allow-list exception**, on every session check, only if the setting is on, the user
+    is the fixed ID **and** it has exactly its own account. Turning the setting off ends
+    those sessions.
+  - **The header checks are not network protection:** callers choose their headers.
+    Publish the dashboard on `127.0.0.1` only. **A test that every published Compose
+    port is bound to `127.0.0.1` is still to be written, with the Compose files.**
 
 ## Known limits
 
@@ -741,6 +762,7 @@ pnpm install
 pnpm db:migrate
 pnpm auth:keys      # prints secrets for .env; run it in your own terminal
 pnpm db:auth-login  # makes the login in AUTH_DATABASE_URL
+pnpm db:seed-dev-user  # only with LOCAL_ONLY_DEV_LOGIN=enabled
 pnpm api-key:create --name my-script  # a key for scripts; shown once
 pnpm test            # builds first; needs Postgres and Redis; throwaway databases and keys
 pnpm dev:api         # needs the API variables in .env, see .env.example
