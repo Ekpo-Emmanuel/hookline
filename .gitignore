@@ -6,6 +6,8 @@ coverage/
 .env
 .env.*
 !.env.example
+# Secrets made by scripts/local-secrets.mjs for the local Compose stack.
+.local/
 *.log
 next-env.d.ts
 e2e/.results/

@@ -1,4 +1,5 @@
 # Nothing secret and nothing built on this machine may reach an image.
+.local
 **/.env
 **/.env.*
 !.env.example
