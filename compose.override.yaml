@@ -1,0 +1,69 @@
+# For trying Hookline on one machine. `docker compose up` loads it after compose.yaml.
+# It adds a receiver that can be made to fail, and the three local-only settings. Each
+# of them is off by default in the images, refuses to start unless the service's public
+# address is on localhost, 127.0.0.1 or [::1], and logs a loud warning.
+#
+# THE DASHBOARD SIGNS ANYONE IN WITHOUT A PASSWORD (LOCAL_ONLY_DEV_LOGIN). Its header
+# checks do not keep a stranger out: the only protection is that its port is published
+# on 127.0.0.1 and nowhere else. Do not change that, and do not put a proxy or a tunnel
+# in front of it. Never use this file on a server.
+#
+# The published ports are fixed: the dashboard checks that the browser's Origin is
+# exactly http://127.0.0.1:3001, and the ingest URLs say http://127.0.0.1:3000.
+
+services:
+  # Takes deliveries on port 4000 inside the Compose network only: it is not published,
+  # so only Hookline's worker can reach it. The control port is the one published, on
+  # loopback, and it needs a header. Use `pnpm sink fail` and `pnpm sink succeed`.
+  sink:
+    image: hookline-sink:local
+    build: { context: ., target: sink }
+    ports:
+      - '127.0.0.1:4001:4001'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4001/state',{headers:{'x-hookline-sink':'control'}}).then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 3s
+      timeout: 15s
+      retries: 20
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+  # Makes the one user of the local sign-in, and its own workspace.
+  seed-dev-user:
+    image: hookline-tools:local
+    command: ['node', 'dist/local-dev-user-cli.js']
+    env_file: [{ path: .local/tools.env, required: false }]
+    environment:
+      LOCAL_ONLY_DEV_LOGIN: enabled
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: 'no'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+  api:
+    environment:
+      # Deliveries may go to the sink, and only to it, over plain http.
+      LOCAL_ONLY_DELIVERY_HOSTS: sink:4000
+    depends_on:
+      sink: { condition: service_healthy }
+
+  worker:
+    environment:
+      LOCAL_ONLY_DELIVERY_HOSTS: sink:4000
+    depends_on:
+      sink: { condition: service_healthy }
+
+  web:
+    environment:
+      # The dashboard may call the API over plain http inside the Compose network.
+      LOCAL_ONLY_HTTP_API_HOSTS: api:3000
+      # Sign-in without a password, as one local user. No GitHub settings are needed.
+      LOCAL_ONLY_DEV_LOGIN: enabled
+    depends_on:
+      seed-dev-user: { condition: service_completed_successfully }

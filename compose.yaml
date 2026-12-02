@@ -1,0 +1,141 @@
+name: hookline
+
+# The strict base: the services as the production images run them, with none of the
+# local-only settings. On its own it starts Postgres and Redis, and the migrations. The
+# dashboard will not start against http://api:3000, and the worker will not deliver to
+# a name on the Compose network: both refuse by design. compose.override.yaml, which
+# `docker compose up` loads by itself, adds the sink and the three local-only settings
+# that turn this into a stack to try on one machine.
+#
+# Every published port is bound to 127.0.0.1, so that nothing here is reachable from
+# the network. Postgres and Redis use local credentials and are not safe anywhere else.
+# The secrets of the other services come from `node scripts/local-secrets.mjs`, which
+# writes .local/*.env. Run it once first.
+#
+# For development with `pnpm dev:*`, start only what is shared:
+#   docker compose up -d --wait postgres redis
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hookline}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookline}
+      POSTGRES_DB: ${POSTGRES_DB:-hookline}
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      # Postgres 18+ images expect the mount here, not at .../data. They keep
+      # PGDATA in a version-specific subdirectory (18/docker).
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # -h forces TCP, so this does not pass against the temporary server that
+      # runs during first-time initialization.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    # BullMQ requires noeviction: an evicted key would silently lose queue state. The
+    # append-only file keeps what is queued across a restart. Postgres is the source of
+    # truth either way: the sweeper rebuilds the queue from it.
+    command: ['redis-server', '--maxmemory-policy', 'noeviction', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # One-off jobs: they run, exit, and are not restarted.
+  migrate:
+    image: hookline-tools:local
+    build: { context: ., target: tools }
+    env_file: [{ path: .local/tools.env, required: false }]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: 'no'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+  # The dashboard's own database login, which reaches the auth tables and nothing else.
+  auth-login:
+    image: hookline-tools:local
+    command: ['node', 'dist/auth-login-cli.js']
+    env_file: [{ path: .local/tools.env, required: false }]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: 'no'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+  api:
+    image: hookline-api:local
+    build: { context: ., target: api }
+    env_file: [{ path: .local/api.env, required: false }]
+    ports:
+      - '127.0.0.1:3000:3000'
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      # Any answer of 401 shows that the API is up and refusing strangers.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/sources').then((r)=>process.exit(r.status===401?0:1),()=>process.exit(1))"
+      interval: 3s
+      start_period: 20s
+      timeout: 15s
+      retries: 30
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+  worker:
+    image: hookline-worker:local
+    build: { context: ., target: worker }
+    env_file: [{ path: .local/worker.env, required: false }]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    # The worker finishes what it has for up to 20 s when told to stop.
+    stop_grace_period: 30s
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+  web:
+    image: hookline-web:local
+    build: { context: ., target: web }
+    env_file: [{ path: .local/web.env, required: false }]
+    environment:
+      HOOKLINE_API_URL: http://api:3000
+    ports:
+      - '127.0.0.1:3001:3001'
+    depends_on:
+      auth-login: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/login').then((r)=>process.exit(r.status===200?0:1),()=>process.exit(1))"
+      interval: 3s
+      start_period: 20s
+      timeout: 15s
+      retries: 30
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+volumes:
+  postgres-data:
+  redis-data:

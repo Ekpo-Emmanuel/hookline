@@ -612,8 +612,38 @@ Built so far:
   - **The action and the plugin each run the check**, and tests keep either copy from
     being the only one that works (`signInLocalDevWith` against a fake plugin).
   - **The header checks are not network protection:** callers choose their headers.
-    Publish the dashboard on `127.0.0.1` only. **A test that every published Compose
-    port is bound to `127.0.0.1` is still to be written, with the Compose files.**
+    Publish the dashboard on `127.0.0.1` only. `scripts/compose.test.ts` fails for any
+    published Compose port that is not bound to `127.0.0.1` or `[::1]`.
+- **Compose** (6a): `compose.yaml` is the **strict base**: Postgres 18, Redis 8
+  (`noeviction`, `appendonly yes`), the one-off `migrate` and `auth-login` jobs, and the
+  API, worker and dashboard from the production images, with no `LOCAL_ONLY_` setting
+  and no `NODE_ENV`. Alone it will not run the dashboard (it refuses `http://api:3000`)
+  or deliver to a Compose name: that is the point. `compose.override.yaml`, which
+  `docker compose up` loads by itself, adds the **sink**, the `seed-dev-user` job, and
+  `LOCAL_ONLY_DELIVERY_HOSTS=sink:4000` (API, worker), `LOCAL_ONLY_HTTP_API_HOSTS=api:3000`
+  and `LOCAL_ONLY_DEV_LOGIN=enabled` (dashboard). `docker compose up -d --wait postgres
+  redis` starts only the shared services, for `pnpm dev:*`.
+  - **Ports**, all on `127.0.0.1`: 3000 API, 3001 dashboard, 4001 sink control,
+    `POSTGRES_PORT` (5432), `REDIS_PORT` (6379). The sink's delivery port 4000 is not
+    published. The three app ports are fixed, because the dashboard checks `Origin`.
+  - **Secrets:** `node scripts/local-secrets.mjs` writes one file per service in
+    `.local/` (git- and Docker-ignored; `required: false` in Compose, so the shared
+    services start without them). Each service gets only its own variables. It prints no
+    value, changes nothing that exists, and `--force` replaces all (stored signing secrets
+    then cannot be read). Postgres keeps the local login from `.env` or the default
+    `hookline`, as in development: it is reachable from this machine only.
+  - **Sink** (`scripts/sink.mjs`, image target `sink`): takes deliveries on 4000, answers
+    200 or 500 by a switch, keeps the last 100. The control port (4001) answers only a
+    loopback `Host` plus the header `x-hookline-sink: control`, and sends no CORS header.
+    `pnpm sink fail | succeed | reset | state`.
+  - **Tried by hand** (images built here, stack up, Windows with Docker Desktop):
+    delivery to the sink 200; destinations at `postgres:5432`, `redis:6379` and
+    `api:3000` refused at creation (400, reserved names); with the sink failing, a
+    delivery stayed `pending` and was `delivered` after the switch; sign-in as the local
+    developer in a browser worked. Not yet from a clean clone, and no CI job runs it.
+  - The old `docker-compose.yml` is gone (replaced by these). Recreating a development
+    Redis from the old file adds the append-only file; an old RDB is not read by it, and
+    the sweeper rebuilds the queue from Postgres.
 
 ## Known limits
 
@@ -763,12 +793,14 @@ pnpm is pinned in `package.json`. Run `corepack enable` once to put it on `PATH`
 
 ```sh
 cp .env.example .env
-docker compose up -d --wait
+docker compose up -d --wait postgres redis   # the shared services, for pnpm dev:*
 pnpm install
 pnpm db:migrate
 pnpm auth:keys      # prints secrets for .env; run it in your own terminal
 pnpm db:auth-login  # makes the login in AUTH_DATABASE_URL
 pnpm db:seed-dev-user  # only with LOCAL_ONLY_DEV_LOGIN=enabled
+node scripts/local-secrets.mjs  # once, then: docker compose up --build --wait
+pnpm sink fail  # or succeed | reset | state: the local sink
 pnpm api-key:create --name my-script  # a key for scripts; shown once
 pnpm test            # builds first; needs Postgres and Redis; throwaway databases and keys
 pnpm dev:api         # needs the API variables in .env, see .env.example
